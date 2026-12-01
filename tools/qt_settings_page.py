@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QGridLayout, QLabel, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QGridLayout, QLabel, QPlainTextEdit, QPushButton, QTabWidget, QVBoxLayout, QWidget
 from tools.header_aliases import HeaderAliases, HeaderAliasStore
 from tools.qt_gui_common import muted_label, primary_button, section, show_error
 from tools.qt_page_helpers import _scroll_page, _add_action_bar
+
+if TYPE_CHECKING:
+    from tools.qt_update import UpdateController
 
 
 class SettingsPage(QWidget):
@@ -21,7 +26,11 @@ class SettingsPage(QWidget):
         super().__init__(parent)
         self.header_alias_store = header_alias_store or HeaderAliasStore()
 
-        outer = QVBoxLayout(self)
+        self._aliases_page = QWidget()
+        page_layout = QVBoxLayout(self)
+        page_layout.setContentsMargins(0, 0, 0, 0)
+        page_layout.addWidget(self._aliases_page)
+        outer = QVBoxLayout(self._aliases_page)
         outer.setContentsMargins(0, 0, 0, 0)
         content = QWidget()
         layout = QVBoxLayout(content)
@@ -66,6 +75,15 @@ class SettingsPage(QWidget):
             self.save_button,
         )
         self.reload_aliases()
+
+    def add_update_tab(self, controller: UpdateController) -> None:
+        from tools.qt_update import UpdateTab
+
+        tabs = QTabWidget(self)
+        self.layout().removeWidget(self._aliases_page)
+        tabs.addTab(self._aliases_page, "表头别名")
+        tabs.addTab(UpdateTab(controller), "更新")
+        self.layout().addWidget(tabs)
 
     @staticmethod
     def _editor_aliases(editor: QPlainTextEdit) -> tuple[str, ...]:

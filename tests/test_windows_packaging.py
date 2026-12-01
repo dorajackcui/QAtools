@@ -90,6 +90,7 @@ class WindowsPackagingTests(unittest.TestCase):
         self.assertIn("DefaultDirName={localappdata}\\Programs\\QAtools", installer_script)
         self.assertIn("PrivilegesRequired=lowest", installer_script)
         self.assertIn("UsePreviousAppDir=yes", installer_script)
+        self.assertIn("DisableDirPage=auto", installer_script)
         self.assertIn('Source: "{#SourceDir}\\*"', installer_script)
 
     def test_upgrade_cleanup_is_limited_to_retired_application_files(self) -> None:

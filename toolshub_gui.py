@@ -10,6 +10,7 @@ from html import escape
 import os
 from pathlib import Path
 import sys
+from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QEventLoop, QLockFile, QStandardPaths, Qt, QTimer
 from PySide6.QtGui import QCloseEvent
@@ -48,6 +49,10 @@ from tools.workflow.file_receiver import (
     WorkflowFileReceiver,
     normalize_excel_input_file,
 )
+
+if TYPE_CHECKING:
+    from qatools.windows_update import WindowsUpdate
+    from tools.qt_update import UpdateController
 
 
 DEFAULT_WINDOW_WIDTH = 1000
@@ -164,6 +169,8 @@ class ToolshubApp(QMainWindow):
         self._receiver: WorkflowFileReceiver | None = None
         self._poll_timer: QTimer | None = None
         self._navigation: ToolNavigationServer | None = None
+        self._updates: UpdateController | None = None
+        self.pending_installer: Path | None = None
         self._opening_path = False
         self._build_ui()
         self._fit_window_to_screen()
@@ -218,7 +225,24 @@ class ToolshubApp(QMainWindow):
         self.page_stack.addWidget(page)
         if key == "settings":
             page.settings_saved.connect(self._refresh_header_detection)
+            if self._updates is not None:
+                page.add_update_tab(self._updates)
         return page
+
+    def enable_windows_updates(self, updater: WindowsUpdate, *, schedule: bool) -> None:
+        from tools.qt_update import UpdateController
+
+        self._updates = UpdateController(updater, self)
+        self._updates.install_requested.connect(self._exit_for_installation)
+        settings_page = self.tool_frames.get("settings")
+        if settings_page is not None:
+            settings_page.add_update_tab(self._updates)
+        if schedule:
+            self._updates.start()
+
+    def _exit_for_installation(self, path: Path) -> None:
+        if self.close():
+            self.pending_installer = path
 
     def preload_pages(self) -> None:
         """Exercise all lazy factories in packaging smoke tests."""
@@ -470,6 +494,8 @@ class ToolshubApp(QMainWindow):
             self._receiver.close()
         if self._navigation is not None:
             self._navigation.close()
+        if self._updates is not None:
+            self._updates.stop()
         super().closeEvent(event)
 
 
@@ -577,6 +603,12 @@ def main(argv: list[str] | None = None) -> int:
             QA_WORKFLOW_ACTION: "workflow", FRENCH_NBSP_RESTORE_ACTION: "french_nbsp",
         }.get(initial_request.action, initial_request.action)
     window = ToolshubApp(show_window=not args.smoke_test, initial_tool=requested_tool)
+    if sys.platform == "win32" and getattr(sys, "frozen", False):
+        from qatools.windows_update import WindowsUpdate
+
+        updater = WindowsUpdate.from_bundle()
+        if updater is not None:
+            window.enable_windows_updates(updater, schedule=owns_app and not args.smoke_test)
     if not args.smoke_test:
         window._navigation = ToolNavigationServer(window)
         window._navigation.requested.connect(window._open_forwarded_tool)
@@ -611,11 +643,20 @@ def main(argv: list[str] | None = None) -> int:
     if not owns_app:
         return 0
     try:
-        return app.exec()
+        exit_code = app.exec()
     finally:
         receiver.close()
         if instance_lock is not None:
             instance_lock.unlock()
+    if window.pending_installer is not None:
+        from qatools.windows_update import launch_installer
+
+        try:
+            launch_installer(window.pending_installer)
+        except OSError:
+            show_error(None, "无法打开安装程序", "请重新打开 QAtools，并从设置中的“更新”重试。")
+            return 1
+    return exit_code
 
 
 if __name__ == "__main__":

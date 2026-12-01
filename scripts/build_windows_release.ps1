@@ -190,6 +190,16 @@ try {
     Copy-Item -LiteralPath (Join-Path $guiBundleDir "_internal") -Destination $appDir -Recurse
     Copy-Item -LiteralPath (Join-Path $projectRoot "packaging\README-Windows.txt") -Destination $appDir
 
+    # The frozen app uses this version to compare the installed build with GitHub.
+    $builtAt = Get-Date -Format "yyyy-MM-dd HH:mm:ss K"
+    @(
+        "QAtools $Version",
+        "Windows $architecture",
+        "GUI only",
+        "Built at $builtAt",
+        "Python $((& $PythonCommand --version) -replace '^Python\s+', '')"
+    ) | Set-Content -LiteralPath (Join-Path $appDir "VERSION.txt") -Encoding UTF8
+
     # Verify the frozen GUI, including every persistent Qt page, without
     # showing the application window.
     $smokeTemp = Join-Path $buildRoot "smoke-temp"
@@ -206,15 +216,6 @@ try {
     if ($guiSmokeProcess.ExitCode -ne 0) {
         throw "Frozen GUI smoke test failed with exit code $($guiSmokeProcess.ExitCode)"
     }
-
-    $builtAt = Get-Date -Format "yyyy-MM-dd HH:mm:ss K"
-    @(
-        "QAtools $Version",
-        "Windows $architecture",
-        "GUI only",
-        "Built at $builtAt",
-        "Python $((& $PythonCommand --version) -replace '^Python\s+', '')"
-    ) | Set-Content -LiteralPath (Join-Path $appDir "VERSION.txt") -Encoding UTF8
 
     $hashLines = Get-ChildItem -LiteralPath $appDir -Filter "*.exe" |
         Sort-Object Name |

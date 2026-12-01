@@ -15,6 +15,7 @@ DefaultDirName={localappdata}\Programs\QAtools
 DefaultGroupName=QAtools
 PrivilegesRequired=lowest
 UsePreviousAppDir=yes
+DisableDirPage=auto
 DisableProgramGroupPage=yes
 OutputBaseFilename=QAtools-Setup
 SetupIconFile=QAtools.ico
