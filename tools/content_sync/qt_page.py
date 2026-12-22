@@ -4,14 +4,15 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import Signal, Qt
+from PySide6.QtCore import Signal, Qt, QTimer
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
     QLineEdit, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSpinBox, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from tools.qt_gui_common import (
-    AsyncPage, PathPicker, muted_label, primary_button, section, show_error, show_warning, show_info,
+    AsyncPage, PathPicker, muted_label, primary_button, schedule_idle_collection, section,
+    show_error, show_warning, show_info,
 )
 from tools.qt_operation_logs import OperationLogDialog
 from tools.qt_excel_preview import ColumnChoice, ExcelColumnSelector
@@ -42,6 +43,7 @@ class MasterToTargetPage(AsyncPage):
         layout.setSpacing(8)
         inputs, input_layout = section("输入与输出")
         self.master_picker = PathPicker("Master 总表")
+        self._cache_timer = None
         self.target_picker = PathPicker("小表目录", choose_text="选择目录")
         self.output_picker = PathPicker("新输出目录（可选）", choose_text="选择位置")
         self.output_picker.line_edit.setReadOnly(False)
@@ -59,7 +61,8 @@ class MasterToTargetPage(AsyncPage):
         grid = QGridLayout()
         grid.setHorizontalSpacing(12)
         grid.setVerticalSpacing(6)
-        for column, title in enumerate(("", "Key 列", "原文列", "译文列" if self.reverse else "内容开始列", "工作表", "表头行数")):
+        column_labels = ("Key 列", "原文列", "内容开始列")
+        for column, title in enumerate(("", *column_labels, "工作表", "表头行数")):
             grid.addWidget(QLabel(title), 0, column)
         self.master_columns = self._column_fields(("B", "C", "D"))
         self.target_columns = self._column_fields(("A", "B", "C"))
@@ -87,14 +90,12 @@ class MasterToTargetPage(AsyncPage):
         self.master_preview = ExcelColumnSelector(self, self.master_picker, self.master_sheet,
                                                 title="预览 Master 并选择列",
                                                 choices=tuple(ColumnChoice(label, field) for label, field in
-                                                              zip(("Key 列", "原文列", "译文列" if self.reverse else "内容开始列"),
-                                                                  self.master_columns)))
+                                                              zip(column_labels, self.master_columns)))
         self.target_preview = ExcelColumnSelector(self, self.target_picker, self.target_sheet,
                                                 title="预览小表并选择列", folder=True,
                                                 exclusions=(self.master_picker, self.output_picker),
                                                 choices=tuple(ColumnChoice(label, field) for label, field in
-                                                              zip(("Key 列", "原文列", "译文列" if self.reverse else "内容开始列"),
-                                                                  self.target_columns)))
+                                                              zip(column_labels, self.target_columns)))
         for picker in (self.master_picker, self.output_picker):
             picker.line_edit.textChanged.connect(self.target_preview.invalidate)
         layout.addWidget(mapping_box)
@@ -107,12 +108,9 @@ class MasterToTargetPage(AsyncPage):
         self.fill_blank_only = QCheckBox("仅填空")
         self.fill_blank_only.setToolTip("开启后保留已有目标内容；多列时逐单元格判断。")
         self.allow_blank_write = QCheckBox("允许空白写入")
-        self.allow_blank_write.setToolTip("开启后，来源空内容可清空目标内容。")
-        if not self.reverse:
-            row.addWidget(QLabel("连续更新列数"))
-            row.addWidget(self.column_count)
-        else:
-            self.column_count.hide()
+        self.allow_blank_write.setToolTip("开启后，同一身份某列的来源全部为空时，可清空对应目标内容。")
+        row.addWidget(QLabel("连续更新列数"))
+        row.addWidget(self.column_count)
         row.addSpacing(15)
         row.addWidget(self.fill_blank_only)
         row.addSpacing(15)
@@ -232,6 +230,21 @@ class MasterToTargetPage(AsyncPage):
             suffix = "master_updated" if self.reverse else "synced"
             self.output_picker.set_path(str(Path(parent) / f"{name}_{suffix}"))
 
+    def _schedule_cache_expiry(self) -> None:
+        if self.reverse:
+            return
+        if self._cache_timer is None:
+            from .master_to_target import clear_master_cache
+
+            self._cache_timer = QTimer(self)
+            self._cache_timer.setSingleShot(True)
+            self._cache_timer.setInterval(30_000)
+            self._cache_timer.timeout.connect(clear_master_cache)
+            self._cache_timer.timeout.connect(schedule_idle_collection)
+            self.master_picker.path_changed.connect(clear_master_cache)
+            self.destroyed.connect(clear_master_cache)
+        self._cache_timer.start()
+
     def run_sync(self) -> None:
         if self.has_running_tasks():
             return
@@ -265,9 +278,10 @@ class MasterToTargetPage(AsyncPage):
         if self.reverse:
             from .target_to_master import sync_targets_to_master
             operation = sync_targets_to_master
-            kwargs.pop("column_count")
         else:
             kwargs["compatibility_resave"] = self.compatibility_resave.isChecked()
+            if self._cache_timer is not None:
+                self._cache_timer.stop()
         self.result.clear()
         self.result.hide()
         self.logs.start_run()
@@ -283,6 +297,7 @@ class MasterToTargetPage(AsyncPage):
     def _finish(self, summary) -> None:
         from .master_to_target import format_summary
 
+        self._schedule_cache_expiry()
         has_issues = summary.failed_files or summary.warnings
         self._set_busy(False, "同步完成（请查看日志）" if has_issues else "同步完成")
         text = (summary.describe() + f"\n实际更新单元格: {summary.details['updated_cells']}"
@@ -294,6 +309,7 @@ class MasterToTargetPage(AsyncPage):
             show_warning(self, "同步完成（请查看日志）", text)
 
     def _fail(self, message: str) -> None:
+        self._schedule_cache_expiry()
         self.logs.finish_run(f"[失败] {message}")
         self._set_busy(False, "处理失败")
         self.result.setPlainText(message)

@@ -5,18 +5,22 @@ from __future__ import annotations
 from collections.abc import Callable
 from contextlib import ExitStack
 from dataclasses import asdict, dataclass, field
+from functools import lru_cache
 import os
 from pathlib import Path
 import shutil
 import tempfile
+from typing import NamedTuple
 
 from openpyxl import load_workbook
 from openpyxl.utils import column_index_from_string, get_column_letter
 
 from tools.excel_output import iter_value_cells, load_workbook_for_editing
 from tools.excel_file_ops import create_output_directory, optional_output_directory, BACKUP_DIRECTORY
+from tools.excel_rows import dispose_workbook
 from tools.operation_logs import emit_log, log_result, log_summary
 from .parallel import ordered_results, validate_workers
+from .text_sheet import read_text_sheet, source_version
 
 
 SUPPORTED_EXTENSIONS = {".xlsx", ".xlsm"}
@@ -36,6 +40,27 @@ def row_identity(key: object, match: object) -> tuple[str, str] | None:
     return parts if all(parts) else None
 
 
+class SourceRecord(NamedTuple):
+    origins: tuple[int | dict, ...]
+    content: tuple[str, ...]
+
+    @property
+    def origin(self):
+        """Keep a single row/file in logs unless columns came from different sources."""
+        first = self.origins[0]
+        return first if all(item == first for item in self.origins) else self.origins
+
+    def merge(self, later: SourceRecord) -> SourceRecord:
+        # If every candidate is blank, preserve the last blank verbatim for allow_blank_write.
+        origins = list(later.origins)
+        content = list(later.content)
+        for index, value in enumerate(content):
+            if is_blank(value) and not is_blank(self.content[index]):
+                origins[index] = self.origins[index]
+                content[index] = self.content[index]
+        return SourceRecord(tuple(origins), tuple(content))
+
+
 @dataclass(frozen=True)
 class ColumnMapping:
     key: str
@@ -43,6 +68,8 @@ class ColumnMapping:
     content: str
 
     def indexes(self, count: int) -> tuple[int, int, int]:
+        if not isinstance(count, int) or isinstance(count, bool) or not 1 <= count <= 16384:
+            raise ValueError("更新列数必须是 1–16384 的整数。")
         indexes = tuple(column_index_from_string(col.strip().upper()) for col in
                         (self.key, self.match, self.content))
         key, match, content = indexes
@@ -100,7 +127,7 @@ def format_summary(summary: SyncSummary) -> str:
         f"输出目录: {summary.output_dir}",
         f"成功文件: {summary.succeeded_files}；失败: {summary.failed_files}；跳过: {summary.skipped_files}",
         f"实际更新单元格: {summary.updated_cells}",
-        f"Master 重复身份: {len(summary.duplicate_keys)}（后行优先）",
+        f"Master 重复身份: {len(summary.duplicate_keys)}（逐列取最后一个非空值）",
         f"未匹配行: {sum(len(item.unmatched_rows) for item in summary.files)}",
         "逐文件详情请查看运行日志。",
     ) + tuple(summary.warnings))
@@ -153,69 +180,92 @@ def _input_files(folder: Path, output: Path | None, master: Path):
     return files, skipped
 
 
+@lru_cache(maxsize=1)
+def _cached_master(path, mapping, count, sheet, header_rows, version):
+    # Only forward jobs share this read-only index. Never cache an interrupted read.
+    result = _read_master(path, mapping, count, sheet, header_rows)
+    if source_version(path) != version:
+        raise ValueError("Master 在读取期间已变更，请重新运行。")
+    return result
+
+
+def clear_master_cache() -> None:
+    """Drop the reusable index. Running jobs keep their own reference."""
+    _cached_master.cache_clear()
+
+
 def _read_master(path: Path, mapping: ColumnMapping, count: int, sheet: str | None,
                  header_rows: int, *, skip_blank_content: bool = False, log_callback=None):
     key_col, match_col, content_col = mapping.indexes(count)
-    end_col = max(key_col, match_col, content_col + count - 1)
-    start_col = min(key_col, match_col, content_col)
-    records: dict[tuple[str, str], tuple[int, tuple[str, ...]]] = {}
-    duplicates: list[dict[str, object]] = []
-    # Read formulas as well as values so missing caches cannot silently clear targets.
+    columns = (key_col, match_col, *range(content_col, content_col + count))
+    table = read_text_sheet(path, sheet, columns, header_rows)
+    if table is not None:
+        return _index_rows(table.values(), skip_blank_content, table.title)
     with ExitStack() as stack:
-        # Own the stream as well: an interrupted read-only iterator may retain a
-        # ZIP member after Workbook.close(), otherwise locking the file on Windows.
         stream = stack.enter_context(path.open("rb"))
         workbook = load_workbook(stream, read_only=True, data_only=False)
-        stack.callback(workbook.close)
+        stack.callback(dispose_workbook, workbook)
         worksheet = _sheet(workbook, sheet)
-        sheet_name = worksheet.title
         if worksheet.max_column is not None and max(key_col, match_col) > worksheet.max_column:
             raise ValueError("来源工作表缺少配置的 Key 或原文列。")
-        cached_rows = None
-        cached_row_number = 0
-        selected = {key_col, match_col, *range(content_col, content_col + count)}
-        for row_number, cells in enumerate(worksheet.iter_rows(
-            min_row=header_rows + 1, min_col=start_col, max_col=end_col,
-        ), header_rows + 1):
-            values = {col: cells[col - start_col].value for col in selected}
-            if any(cells[col - start_col].data_type != "f" and not content_text(values[col]).strip()
-                   for col in (key_col, match_col)):
-                continue
-            formula_cols = [col for col in selected if cells[col - start_col].data_type == "f"]
-            if formula_cols:
-                if cached_rows is None:
-                    cached_stream = stack.enter_context(path.open("rb"))
-                    cached_book = load_workbook(cached_stream, read_only=True, data_only=True)
-                    stack.callback(cached_book.close)
-                    cached_rows = iter(cached_book[sheet_name].iter_rows(
-                        min_row=row_number, min_col=start_col, max_col=end_col, values_only=True,
-                    ))
-                    cached_row_number = row_number - 1
-                cached_values = ()
-                while cached_row_number < row_number:
-                    cached_values = next(cached_rows, ())
-                    cached_row_number += 1
-                for col in formula_cols:
-                    value = cached_values[col - start_col] if col - start_col < len(cached_values) else None
-                    if value is None:
-                        address = f"{sheet_name}!{get_column_letter(col)}{row_number}"
-                        raise ValueError(f"来源公式缺少缓存值: {address}；请在 Excel 中计算并保存，或转换为值。")
-                    values[col] = value
-            identity = row_identity(values[key_col], values[match_col])
-            if identity is None:
-                continue
-            content = tuple(content_text(values[col]) for col in range(content_col, content_col + count))
-            if skip_blank_content and all(is_blank(value) for value in content):
-                continue
-            if identity in records:
-                old_row, old_content = records[identity]
-                duplicates.append({
-                    "key": identity[0], "match": identity[1], "previous_row": old_row,
-                    "selected_row": row_number, "previous_content": old_content,
-                    "selected_content": content, "conflicting": old_content != content,
-                })
-            records[identity] = row_number, content
+        rows = _source_rows(path, worksheet, columns, header_rows, stack)
+        return _index_rows(rows, skip_blank_content, worksheet.title)
+
+
+def _index_rows(rows, skip_blank_content, sheet_name):
+    records: dict[tuple[str, str], SourceRecord] = {}
+    duplicates = []
+    for row_number, values in rows:
+        identity = row_identity(values[0], values[1])
+        if identity is None:
+            continue
+        content = tuple(map(content_text, values[2:]))
+        if skip_blank_content and all(is_blank(value) for value in content):
+            continue
+        record = SourceRecord((row_number,) * len(content), content)
+        if identity in records:
+            previous = records[identity]
+            record = previous.merge(record)
+            duplicates.append({
+                "key": identity[0], "match": identity[1], "previous_row": previous.origin,
+                "incoming_row": row_number, "selected_row": record.origin,
+                "previous_content": previous.content, "incoming_content": content,
+                "selected_content": record.content, "conflicting": previous.content != content,
+            })
+        records[identity] = record
     return records, duplicates, sheet_name
+
+
+def _source_rows(path, worksheet, columns, header_rows, stack):
+    # Read formulas as well as values so missing caches cannot silently clear targets.
+    start_col, end_col = min(columns), max(columns)
+    cached_rows = None
+    rows = worksheet.iter_rows(min_row=header_rows + 1, min_col=start_col, max_col=end_col)
+    for row_number, cells in enumerate(rows, header_rows + 1):
+        selected = [cells[col - start_col] for col in columns]
+        if any(cell.data_type != "f" and is_blank(cell.value) for cell in selected[:2]):
+            continue
+        values = [cell.value for cell in selected]
+        formulas = [i for i, cell in enumerate(selected) if cell.data_type == "f"]
+        if formulas:
+            if cached_rows is None:
+                cached_stream = stack.enter_context(path.open("rb"))
+                cached_book = load_workbook(cached_stream, read_only=True, data_only=True)
+                stack.callback(dispose_workbook, cached_book)
+                cached_rows = iter(cached_book[worksheet.title].iter_rows(
+                    min_row=row_number, min_col=start_col, max_col=end_col, values_only=True,
+                ))
+                cached_row_number = row_number - 1
+            while cached_row_number < row_number:
+                cached_values = next(cached_rows, ())
+                cached_row_number += 1
+            for i in formulas:
+                offset = columns[i] - start_col
+                if offset >= len(cached_values) or cached_values[offset] is None:
+                    address = f"{worksheet.title}!{get_column_letter(columns[i])}{row_number}"
+                    raise ValueError(f"来源公式缺少缓存值: {address}；请在 Excel 中计算并保存，或转换为值。")
+                values[i] = cached_values[offset]
+        yield row_number, values
 
 
 def _save_output(workbook, source: Path, destination: Path, *, changed: bool) -> None:
@@ -235,56 +285,78 @@ def _save_output(workbook, source: Path, destination: Path, *, changed: bool) ->
         temporary_path.unlink(missing_ok=True)
 
 
+def _target_rows(worksheet, key_col, match_col, header_rows):
+    # Sparse row selection avoids traversing millions of formatted empty rows.
+    rows = sorted({cell.row for cell in iter_value_cells(worksheet)
+                   if cell.column in {key_col, match_col} and cell.row > header_rows})
+    for row in rows:
+        key, match = worksheet.cell(row, key_col), worksheet.cell(row, match_col)
+        if key.data_type == "f" or match.data_type == "f":
+            raise ValueError(f"目标第 {row} 行的 Key/原文包含公式，请先转换为值。")
+        yield row, (key.value, match.value)
+
+
 def _sync_file(source: Path, destination: Path, records, mapping: ColumnMapping,
                count: int, sheet: str | None, header_rows: int,
                fill_blank_only: bool, allow_blank_write: bool, result: FileResult,
                identities: set | None = None) -> None:
     key_col, match_col, content_col = mapping.indexes(count)
-    workbook = load_workbook_for_editing(source)
-    try:
-        worksheet = _sheet(workbook, sheet)
-        result.sheet = worksheet.title
-        if max(key_col, match_col) > worksheet.max_column:
-            raise ValueError("目标工作表缺少配置的 Key 或原文列。")
-        # Sparse row selection avoids traversing millions of formatted empty rows.
-        rows = sorted({cell.row for cell in iter_value_cells(worksheet)
-                       if cell.column in {key_col, match_col} and cell.row > header_rows})
-        for row in rows:
-            key_cell, match_cell = worksheet.cell(row, key_col), worksheet.cell(row, match_col)
-            if key_cell.data_type == "f" or match_cell.data_type == "f":
-                raise ValueError(f"目标第 {row} 行的 Key/原文包含公式，请先转换为值。")
-            identity = row_identity(key_cell.value, match_cell.value)
+    columns = (key_col, match_col, *range(content_col, content_col + count))
+    table = read_text_sheet(source, sheet, columns, header_rows, editing=True)
+    with ExitStack() as stack:
+        if table is None:
+            workbook = load_workbook_for_editing(source)
+            stack.callback(dispose_workbook, workbook)
+            worksheet = _sheet(workbook, sheet)
+            if max(key_col, match_col) > worksheet.max_column:
+                raise ValueError("目标工作表缺少配置的 Key 或原文列。")
+            result.sheet = worksheet.title
+            rows = _target_rows(worksheet, key_col, match_col, header_rows)
+        else:
+            workbook = table
+            result.sheet = table.title
+            rows = table.values()
+        for row, values in rows:
+            identity = row_identity(values[0], values[1])
             if identity is None:
-                result.invalid_rows += 1
+                if values[0] is not None or values[1] is not None:
+                    result.invalid_rows += 1
                 continue
-            if identities is not None:
-                identities.add(identity)
             if identity not in records:
                 result.unmatched_rows.append(row)
                 continue
+            if identities is not None:
+                identities.add(identity)
             result.matched_rows += 1
-            for offset, value in enumerate(records[identity][1]):
+            for offset, value in enumerate(records[identity].content):
                 if not allow_blank_write and is_blank(value):
                     result.blank_source_cells += 1
                     continue
-                cell = worksheet.cell(row, content_col + offset)
-                if fill_blank_only and not is_blank(cell.value):
+                column = content_col + offset
+                if table is None:
+                    cell = worksheet.cell(row, column)
+                    current = cell.value
+                    literal = cell.data_type not in {"f", "e"}
+                else:
+                    current = values[2 + offset]
+                    literal = True
+                if fill_blank_only and not is_blank(current):
                     result.occupied_cells += 1
                     continue
-                if (cell.value == value and cell.data_type not in {"f", "e"}
-                        or cell.value is None and value == ""):
+                if (current == value and literal) or (current is None and value == ""):
                     result.unchanged_cells += 1
                     continue
                 # Transferred content is text, including strings beginning with '='
                 # or matching an Excel error token. Do not reinterpret it as a formula.
-                cell.value = value
-                cell.data_type = "s"
+                if table is None:
+                    cell.value = value
+                    cell.data_type = "s"
+                else:
+                    table.changes.setdefault(row, {})[column] = value
                 result.updated_cells += 1
         _save_output(workbook, source, destination, changed=result.updated_cells > 0)
         result.output = str(destination)
         result.status = "updated" if result.updated_cells else "unchanged"
-    finally:
-        workbook.close()
 
 
 def sync_master_to_targets(
@@ -303,8 +375,6 @@ def sync_master_to_targets(
     """Update targets in place by default; an explicit output writes a new tree."""
     validate_workers(workers)
     emit_log(log_callback, f"开始同步：{master_file} → {target_dir}")
-    if not isinstance(column_count, int) or isinstance(column_count, bool) or not 1 <= column_count <= 16384:
-        raise ValueError("更新列数必须是 1–16384 的整数。")
     for header_rows in (master_header_rows, target_header_rows):
         if not isinstance(header_rows, int) or isinstance(header_rows, bool) or not 0 <= header_rows < 1048576:
             raise ValueError("表头行数必须是 0–1048575 的整数。")
@@ -321,14 +391,20 @@ def sync_master_to_targets(
     files, skipped = _input_files(folder, None if inplace else output, master)
     if not files:
         raise ValueError("目录中没有可同步的 .xlsx/.xlsm 小表。")
-    records, duplicates, master_sheet_name = _read_master(
-        master, master_columns, column_count, master_sheet, master_header_rows, log_callback=log_callback,
-    )
+    version = source_version(master)
+    if version is None:
+        records, duplicates, master_sheet_name = _read_master(
+            master, master_columns, column_count, master_sheet, master_header_rows)
+    else:
+        records, cached_duplicates, master_sheet_name = _cached_master(
+            master, master_columns, column_count, master_sheet, master_header_rows, version)
+        # Callers own the mutable diagnostics returned in SyncSummary.
+        duplicates = [item.copy() for item in cached_duplicates]
     if not records:
         raise ValueError("Master 中没有有效的 Key + 原文。")
     emit_log(log_callback, f"Master {master_sheet_name}：{len(records)} 个有效身份；待处理 {len(files)} 个小表")
     for duplicate in duplicates:
-        emit_log(log_callback, "Master 重复身份（后行优先）", duplicate)
+        emit_log(log_callback, "Master 重复身份（逐列取最后一个非空值）", duplicate)
     for result in skipped:
         log_result(log_callback, result)
     summary = SyncSummary(output, len(records), duplicates, skipped)

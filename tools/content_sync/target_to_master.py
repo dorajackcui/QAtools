@@ -9,7 +9,7 @@ from tools.excel_file_ops import (
     BatchSummary, OperationResult, excel_files, optional_output_directory, create_output_directory,
 )
 from tools.operation_logs import emit_log, log_result, log_summary
-from .master_to_target import ColumnMapping, FileResult, _read_master, _sync_file
+from .master_to_target import ColumnMapping, FileResult, SourceRecord, _read_master, _sync_file
 from .parallel import ordered_results, validate_workers
 
 
@@ -17,7 +17,7 @@ def sync_targets_to_master(
     master_file: str | Path, target_dir: str | Path, *, output_dir: str | Path | None = None,
     master_columns: ColumnMapping = ColumnMapping("B", "C", "D"),
     target_columns: ColumnMapping = ColumnMapping("A", "B", "C"),
-    master_sheet: str | None = None, target_sheet: str | None = None,
+    column_count: int = 1, master_sheet: str | None = None, target_sheet: str | None = None,
     master_header_rows: int = 1, target_header_rows: int = 1,
     fill_blank_only: bool = False, allow_blank_write: bool = False,
     workers: int = 1,
@@ -25,8 +25,8 @@ def sync_targets_to_master(
 ) -> BatchSummary:
     validate_workers(workers)
     emit_log(log_callback, f"开始回填：{target_dir} → {master_file}")
-    master_columns.indexes(1)
-    target_columns.indexes(1)
+    master_columns.indexes(column_count)
+    target_columns.indexes(column_count)
     for value in (master_header_rows, target_header_rows):
         if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value < 1048576:
             raise ValueError("表头行数必须是 0–1048575 的整数。")
@@ -41,10 +41,10 @@ def sync_targets_to_master(
     if not files:
         raise ValueError("目录中没有支持的小表。")
     summary = BatchSummary("target-to-master", output)
-    merged, origins, conflicts = {}, {}, []
+    merged, conflicts = {}, []
 
     def read(path):
-        return _read_master(path, target_columns, 1, target_sheet, target_header_rows,
+        return _read_master(path, target_columns, column_count, target_sheet, target_header_rows,
                             skip_blank_content=not allow_blank_write)
 
     for index, (data, error) in enumerate(ordered_results(read, files, min(workers, len(files))), 1):
@@ -56,16 +56,21 @@ def sync_targets_to_master(
             records, duplicates, sheet_name = data
             for duplicate in duplicates:
                 conflicts.append({"file": relative, "sheet": sheet_name, **duplicate})
-                emit_log(log_callback, "小表重复身份（后行优先）", conflicts[-1])
+                emit_log(log_callback, "小表重复身份（逐列取最后一个非空值）", conflicts[-1])
             for identity, record in records.items():
-                origin = {"file": relative, "sheet": sheet_name, "row": record[0]}
+                origins = tuple({"file": relative, "sheet": sheet_name, "row": row}
+                                for row in record.origins)
+                selected = SourceRecord(origins, record.content)
                 if identity in merged:
+                    previous = merged[identity]
+                    incoming = selected
+                    selected = previous.merge(incoming)
                     conflicts.append({"key": identity[0], "match": identity[1],
-                                      "previous": origins[identity], "selected": origin,
-                                      "previous_content": merged[identity][1], "selected_content": record[1]})
-                    emit_log(log_callback, "跨文件重复身份（后文件优先）", conflicts[-1])
-                merged[identity] = record
-                origins[identity] = origin
+                                      "previous": previous.origin, "incoming": incoming.origin,
+                                      "selected": selected.origin, "previous_content": previous.content,
+                                      "incoming_content": incoming.content, "selected_content": selected.content})
+                    emit_log(log_callback, "跨文件重复身份（逐列取最后一个非空值）", conflicts[-1])
+                merged[identity] = selected
             summary.results.append(OperationResult(relative, "read", details={"identities": len(records)}))
         except Exception as exc:
             summary.results.append(OperationResult(relative, "failed", message=str(exc)))
@@ -83,7 +88,7 @@ def sync_targets_to_master(
     identities = set()
     if any(item.status == "read" for item in summary.results):
         try:
-            _sync_file(master, output / master.name, merged, master_columns, 1, master_sheet,
+            _sync_file(master, output / master.name, merged, master_columns, column_count, master_sheet,
                        master_header_rows, fill_blank_only, allow_blank_write, result, identities)
         except Exception as exc:
             result.error = str(exc)
@@ -96,10 +101,14 @@ def sync_targets_to_master(
     # Report candidates absent from Master, including origins, without appending new rows.
     unmatched = []
     if result.output:
-        unmatched = [{"key": key[0], "match": key[1], **origins[key]} for key in merged if key not in identities]
+        for key, record in merged.items():
+            if key not in identities:
+                origin = record.origin
+                details = origin if isinstance(origin, dict) else {"origins": origin}
+                unmatched.append({"key": key[0], "match": key[1], **details})
     summary.details = {"master_file": str(master), "target_dir": str(folder),
                        "master_columns": asdict(master_columns), "target_columns": asdict(target_columns),
-                       "master_sheet": master_sheet, "target_sheet": target_sheet,
+                       "column_count": column_count, "master_sheet": master_sheet, "target_sheet": target_sheet,
                        "master_header_rows": master_header_rows, "target_header_rows": target_header_rows,
                        "fill_blank_only": fill_blank_only, "allow_blank_write": allow_blank_write,
                        "inplace": inplace,

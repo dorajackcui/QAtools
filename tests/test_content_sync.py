@@ -225,6 +225,69 @@ class ContentSyncTests(unittest.TestCase):
         self.assertTrue(any("Master 重复身份" in line for line in logs))
         self.assertEqual([p.name for p in self.output.iterdir()], ["a.xlsx"])
 
+    def test_duplicates_use_last_nonblank_per_column_before_write_options(self):
+        self.write(self.master, [["id", "k", "s", "en", "fr", "de", "empty"],
+                                 [1, "k", " s", "Hello", " Bonjour ", 0, " "],
+                                 [2, " k ", "s", "Hi", False, None, None],
+                                 [3, "k", "s\t", "  ", None, "\n", "  "]])
+        self.write(self.targets / "a.xlsx", [["k", "s", "en", "fr", "de", "empty"],
+                                            ["k", "s", "occupied", None, " ", "keep"]])
+        for allow in (False, True):
+            for fill in (False, True):
+                with self.subTest(allow=allow, fill=fill):
+                    self.output = self.root / f"out-{allow}-{fill}"
+                    result = self.sync(column_count=4, allow_blank_write=allow, fill_blank_only=fill)
+                    self.assertEqual(result.duplicate_keys[-1]["selected_row"], (3, 3, 2, 4))
+                    self.assertEqual(result.duplicate_keys[-1]["selected_content"], ("Hi", "False", "0", "  "))
+                    with self.book(self.output / "a.xlsx") as wb:
+                        self.assertEqual(tuple(wb.active.values)[1][2:],
+                                         ("occupied" if fill else "Hi", "False", "0",
+                                          "  " if allow and not fill else "keep"))
+
+    @patch("tools.content_sync.text_sheet.MIN_FILE_BYTES", 0)
+    def test_shared_text_fast_path_round_trip_and_cache_invalidation(self):
+        from collections import OrderedDict
+        from tools.content_sync import master_to_target as sync
+        from tools.excel_merger.merge_active_sheets import register_shared_string, write_output_xlsx
+
+        def shared(path, rows):
+            strings = OrderedDict()
+            for row in rows:
+                for value in row:
+                    register_shared_string(value, strings)
+            write_output_xlsx(path, rows, strings)
+
+        self.addCleanup(sync._cached_master.cache_clear)
+        header = ["id", "key", "source", "fr", "de", "clear"]
+        rows = [header, ["1", "k", " S & <tag>", "  =é & <b>\n ", "", ""],
+                ["2", "k ", "S & <tag>", " ", "#N/A", ""]]
+        shared(self.master, rows)
+        target = self.targets / "a.xlsx"
+        shared(target, [header[1:], ["k", "S & <tag>", "", "old", "remove"]])
+        with patch.object(sync, "load_workbook", side_effect=AssertionError("slow read")), \
+             patch.object(sync, "load_workbook_for_editing", side_effect=AssertionError("slow edit")):
+            first = self.sync(column_count=3, allow_blank_write=True)
+            self.assertEqual(first.updated_cells, 3)
+            first.duplicate_keys[0].clear()
+            with ZipFile(self.output / target.name) as saved, ZipFile(target) as original:
+                self.assertIsNone(saved.testzip())
+                for name in original.namelist():
+                    if name != "xl/worksheets/sheet1.xml":
+                        self.assertEqual(saved.read(name), original.read(name))
+            with self.book(self.output / target.name) as wb:
+                self.assertEqual(tuple(wb.active.values)[1][2:], (rows[1][3], "#N/A", None))
+                self.assertEqual(wb.active["D2"].data_type, "s")
+            self.output = self.root / "cached"
+            with patch.object(sync, "_read_master", side_effect=AssertionError("cache miss")):
+                again = self.sync(column_count=3)
+            self.assertEqual(again.duplicate_keys[0]["selected_row"], (2, 3, 3))
+            rows[1][3] = "replacement"
+            shared(self.master, rows)
+            self.output = self.root / "changed"
+            self.assertEqual(self.sync(column_count=3).updated_cells, 2)
+            with self.book(self.output / target.name) as wb:
+                self.assertEqual(wb.active["C2"].value, "replacement")
+
     def test_sparse_reordered_columns_and_selected_sheets_and_headers(self):
         self.write(self.master, [["intro"], ["v1", "v2", "key", "source"],
                                  ["one", "two", "k", "s"]], sheet="Master", active_second=True)

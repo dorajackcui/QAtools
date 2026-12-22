@@ -110,7 +110,25 @@ class ReverseSyncTests(UtilityFixtures):
                          ["old", "False", "duplicate"])
         workbook(self.targets / "z.xlsx", [["k", "s", "t"], ["a", "Alpha", None], ["b", "Beta", 0]])
         summary = self.run_sync(output_dir=self.root / "second", allow_blank_write=True)
-        self.assertEqual(values(Path(summary.details["master_output"]), ["D2", "D3", "D4"]), [None, "0", None])
+        self.assertEqual(values(Path(summary.details["master_output"]), ["D2", "D3", "D4"]), ["new", "0", "new"])
+        self.assertEqual(summary.details["conflicts"][0]["selected"]["file"], "a.xlsx")
+
+    def test_reverse_merges_columns_across_rows_and_files_even_when_blanks_allowed(self):
+        workbook(self.targets / "a.xlsx", [["k", "s", "en", "fr", "de", "blank"],
+                                           ["a", "Alpha", "first", "un", "eins", None],
+                                           ["b", "Beta", "old", "deux", None, None]])
+        workbook(self.targets / "z.xlsx", [["k", "s", "en", "fr", "de", "blank"],
+                                           ["a", " Alpha ", "last", " ", None, None],
+                                           [" a", "Alpha", None, "", "neu", "  "],
+                                           ["b", "Beta", None, None, None, None]])
+        result = self.run_sync(column_count=4, allow_blank_write=True, workers=2)
+        output = Path(result.details["master_output"])
+        for row in (2, 4):
+            self.assertEqual(values(output, [f"{col}{row}" for col in "DEFG"]), ["last", "un", "neu", "  "])
+        self.assertEqual(values(output, ["D3", "E3"]), ["old", "deux"])
+        selected = result.details["conflicts"][1]["selected"]
+        self.assertEqual([(item["file"], item["row"]) for item in selected],
+                         [("z.xlsx", 2), ("a.xlsx", 2), ("z.xlsx", 3), ("z.xlsx", 3)])
 
     def test_literal_missing_markers_and_formula_like_text(self):
         tokens = ["None", "nan", "NA", "NULL", "=literal", "#N/A"]

@@ -82,6 +82,19 @@ class ContentSyncGuiTests(unittest.TestCase):
         self.assertFalse(self.page.run_button.isEnabled())
         self.assertFalse(self.page.content.isEnabled())
 
+    def test_reverse_dispatches_column_count(self):
+        page = ContentSyncPage()
+        self.addCleanup(self.dispose_page, page)
+        page.tabs.setCurrentIndex(1)
+        reverse = page.tabs.currentWidget()
+        self.assertFalse(reverse.column_count.isHidden())
+        reverse.master_picker.set_path("master.xlsx")
+        reverse.target_picker.set_path("targets")
+        reverse.column_count.setValue(3)
+        reverse.run_in_background = Mock()
+        reverse.run_sync()
+        self.assertEqual(reverse.run_in_background.call_args.kwargs["kwargs"]["column_count"], 3)
+
     def test_missing_input_and_overlapping_columns_do_not_start_worker(self):
         self.page.run_in_background = Mock()
         with patch("tools.content_sync.qt_page.show_error") as error:
@@ -179,7 +192,11 @@ class ContentSyncGuiTests(unittest.TestCase):
             self.assertIn("失败: 1", self.page.result.toPlainText())
             self.assertTrue(self.page.run_button.isEnabled())
 
+    @patch("tools.content_sync.text_sheet.MIN_FILE_BYTES", 0)
     def test_real_background_run_generates_output_and_updates_gui(self):
+        from tools.content_sync import master_to_target as sync
+
+        self.addCleanup(sync.clear_master_cache)
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             targets = root / "targets"
@@ -207,6 +224,11 @@ class ContentSyncGuiTests(unittest.TestCase):
             self.assertTrue(self.page.run_button.isEnabled())
             self.assertIn("实际更新单元格: 1", self.page.result.toPlainText())
             self.assertEqual(self.page.output_picker.path(), "")
+            self.assertEqual(sync._cached_master.cache_info().currsize, 1)
+            self.assertTrue(self.page._cache_timer.isActive())
+            self.page._cache_timer.start(0)
+            self.app.processEvents()
+            self.assertEqual(sync._cached_master.cache_info().currsize, 0)
             wb = load_workbook(targets / "a.xlsx")
             try:
                 self.assertEqual(wb.active["C2"].value, "  nan  ")

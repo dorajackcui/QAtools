@@ -446,7 +446,7 @@
             </article>
             <article class="card">
               <h3>小表 → Master</h3>
-              <p>将小表译文汇总回总表。每次回填一列。</p>
+              <p>将小表译文汇总回总表。支持回填一列或连续多列。</p>
             </article>
           </div>
           <h3>操作步骤</h3>
@@ -454,7 +454,7 @@
             <li><strong>选择方向与文件</strong><span>在相应方向的 Tab 中，选择 Master 文件和小表目录；目录会递归处理，支持 .xlsx / .xlsm。选择阶段会检查 Master 访问状态，并统计小表。</span></li>
             <li><strong>确认保存位置</strong><span>新输出目录留空时，Master → 小表直接更新原小表，小表 → Master 直接更新原总表；两种方向的来源文件均不修改。如需副本，填写尚不存在的新目录。</span></li>
             <li><strong>配置匹配列</strong><span>Key 与原文分别去掉首尾空白后精确匹配，区分大小写；两者都匹配才更新，不新增行。分别填写两端的 Key、原文、内容列、工作表及表头行数；默认 Master B/C/D、小表 A/B/C，需按实际文件核对。</span></li>
-            <li><strong>确认写入策略</strong><span>默认以非空来源覆盖目标。“仅填空”保留已有目标内容；“允许空白写入”可用来源空白清空目标。两项默认均关闭，同时开启时仍只处理空白目标。Master → 小表还可设置连续更新列数和可选 Excel 重存。</span></li>
+            <li><strong>确认写入策略</strong><span>设置连续更新列数，默认一列。“仅填空”保留已有目标内容。“允许空白写入”在该列来源全为空白时允许写入空白。两项默认均关闭，同时开启时仍只处理空白目标。Master → 小表还可选择 Excel 重存。</span></li>
             <li><strong>执行与核对</strong><span>点击“同步到小表”或“回填 Master”，查看更新格数与日志中的失败、未匹配或重复身份信息。</span></li>
           </ol>
           <details class="screenshot-detail"><summary>查看界面截图</summary>
@@ -466,15 +466,15 @@
           <details class="screenshot-detail">
             <summary>查看小表 → Master 页面</summary>
             <figure class="shot">
-              <img src="assets/sync-target-to-master.png" alt="内容同步小表到 Master Tab：单列译文回填配置" loading="lazy" width="1260" height="820">
-              <figcaption>反向仅回填一列，不自动执行 Excel 重存。</figcaption>
+              <img src="assets/sync-target-to-master.png" alt="内容同步小表到 Master Tab：内容开始列和连续更新列数" loading="lazy" width="1260" height="820">
+              <figcaption>反向按小表路径、行号顺序汇总后一次回填。</figcaption>
             </figure>
           </details>
           <details class="reference-detail">
             <summary>空白、公式与重复匹配规则</summary>
             <div>
             <p>真实空值不会写成文字 None 或 nan；用户输入的文字 None、nan、NA、NULL 以及首尾空格、换行原样保留。两项写入选项彼此独立，默认均关闭。</p>
-            <p>来源公式缺少缓存不能当空白处理。Master → 小表遇到重复身份时采用 Master 后行；小表 → Master 按文件路径排序后，后文件、同文件后行优先，默认先忽略空白译文。</p>
+            <p>来源公式缺少缓存时会报错。两个方向遇到重复身份都逐列采用最后一个非空值。即使开启“允许空白写入”，后续空白也会保留先前的非空译文。</p>
             </div>
           </details>
           <details class="reference-detail">

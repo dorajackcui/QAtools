@@ -65,13 +65,13 @@ class NewToolsCliTests(unittest.TestCase):
     def test_reverse_deterministic_order_and_copy_output(self):
         master = self.book(self.root / "master.xlsx", [["id", "k", "s", "t"], [1, "k", "S", "old"]])
         small = self.root / "small"
-        self.book(small / "a.xlsx", [["k", "s", "t"], ["k", "S", "first"]])
+        self.book(small / "a.xlsx", [["k", "s", "t", "fr"], ["k", "S", "first", "bonjour"]])
         self.book(small / "z.xlsx", [["k", "s", "t"], ["k", "S", "None"], ["k", "S", None]])
         before = {p: p.read_bytes() for p in self.root.rglob("*.xlsx")}
         code, _, errors = self.invoke("content-sync", "target-to-master", master, small,
-                                     "-o", self.root / "out", "--quiet")
+                                     "-o", self.root / "out", "--column-count", 2, "--quiet")
         self.assertEqual(code, 0, errors)
-        self.assertEqual(self.values(self.root / "out" / master.name)[3], "None")
+        self.assertEqual(self.values(self.root / "out" / master.name)[3:], ["None", "bonjour"])
         self.assertTrue(all(p.read_bytes() == value for p, value in before.items()))
 
     def test_sync_custom_mapping_and_flags_are_forwarded(self):
@@ -183,7 +183,7 @@ class NewToolsCliTests(unittest.TestCase):
         cases = [("content-sync",), ("columns", "clear"), ("compatibility",),
                  ("deep-replace", "source"), ("untranslated-stats",),
                  ("columns", "clear", "input", "--column", "XFE"),
-                 ("content-sync", "target-to-master", "m", "s", "--column-count", "2"),
+                 ("content-sync", "target-to-master", "m", "s", "--column-count", "0"),
                  ("untranslated-stats", "input", "--header-rows", "-1")]
         with patch("builtins.input", side_effect=AssertionError("interactive prompt")):
             for args in cases:
