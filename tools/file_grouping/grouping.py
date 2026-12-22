@@ -1,7 +1,7 @@
 """Read-only workbook scans, connected file groups and guarded exports."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import hashlib
 import math
 import os
@@ -50,13 +50,54 @@ class GroupingResult:
 
     @property
     def can_export(self) -> bool:
-        return bool(self.files) and not self.issues
+        return bool(self.groups) and not self.issues
 
 
 @dataclass(frozen=True)
 class GroupingExport:
     output_dir: Path
     file_count: int
+
+
+def select_groups(result, *, pending_only: bool):
+    """Filter either scan type without losing the full source snapshot used for verification."""
+    if not pending_only:
+        return result
+    pending = {file.path.as_posix() for file in result.files if file.pending_rows}
+    groups = []
+    for group in result.groups:
+        # Files with no pending rows contribute neither connections nor characters.
+        paths = tuple(path for path in group.files if path.as_posix() in pending)
+        if paths:
+            groups.append(replace(group, files=paths))
+    return replace(result, groups=tuple(groups))
+
+
+def group_output_paths(group: FileGroup, *, flatten: bool):
+    """Yield source and destination paths within one group, in scan order."""
+    if not flatten:
+        for path in group.files:
+            yield path, path
+        return
+
+    # Reserve even names later in the scan, e.g. an existing menu_2.xlsx.
+    reserved = {path.name.casefold() for path in group.files}
+    next_number = {}
+    for path in group.files:
+        key = path.name.casefold()
+        name = path.name
+        if key in next_number:
+            number = next_number[key]
+            while True:
+                name = f"{path.stem}_{number}{path.suffix}"
+                number += 1
+                if name.casefold() not in reserved:
+                    break
+            next_number[key] = number
+            reserved.add(name.casefold())
+        else:
+            next_number[key] = 2
+        yield path, Path(name)
 
 
 def _fingerprint(path: Path) -> tuple[int, ...]:
@@ -227,7 +268,8 @@ def _copy_file(result: GroupingResult, file: ScannedFile, output: Path, relative
         temporary.unlink(missing_ok=True)
 
 
-def export_file_groups(result: GroupingResult, output_dir: str | Path, *, progress_callback=None) -> GroupingExport:
+def export_file_groups(result: GroupingResult, output_dir: str | Path, *, flatten: bool = False,
+                       progress_callback=None) -> GroupingExport:
     if not result.can_export:
         raise ValueError("扫描不完整或没有可导出的文件，请修正问题后重新扫描。")
     if not str(output_dir or "").strip():
@@ -239,9 +281,9 @@ def export_file_groups(result: GroupingResult, output_dir: str | Path, *, progre
     if output.exists() or output.is_symlink():
         raise ValueError(f"输出目录已存在，请指定新目录：{output}")
     _check_scan(result)  # Check all files before creating any output.
-    entries = {file.path: file for file in result.files}
-    destinations = [(entries[path], Path(group.name.replace(" ", "")) / path)
-                    for group in result.groups for path in group.files]
+    entries = {file.path.as_posix(): file for file in result.files}
+    destinations = [(entries[path.as_posix()], Path(group.name.replace(" ", "")) / relative)
+                    for group in result.groups for path, relative in group_output_paths(group, flatten=flatten)]
     # Protect Windows exports even when sources were prepared on a case-sensitive filesystem.
     keys = [relative.as_posix().casefold() for _, relative in destinations]
     if len(set(keys)) != len(keys):

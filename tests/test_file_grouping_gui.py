@@ -88,6 +88,59 @@ class FileGroupingGuiTests(unittest.TestCase):
         self.assertIn("已导出 3 个文件", self.page.status.text())
         self.errors.assert_not_called()
 
+    def test_options_update_preview_and_flat_export_without_rescanning(self):
+        self.book("a/menu.xlsx", [("已译", "done")])
+        first = self.book("b/menu.xlsx", [("待译", None)])
+        second = self.book("c/menu.xlsx", [("不同", None)])
+        self.assertFalse(self.page.pending_only.isChecked())
+        self.assertFalse(self.page.flatten.isChecked())
+        self.click(self.page.scan_button)
+        self.page.pending_only.click()
+        self.page.flatten.click()
+        self.assertIn("2 个文件，1 个分组", self.page.counts.text())
+        self.assertIn("已排除 1 个", self.page.counts.text())
+        self.assertEqual(self.page.model.index(0, 1).data(), "2")
+        self.page.show_group(self.page.model.index(0, 0))
+        self.assertEqual(self.page.details_text.toPlainText(),
+                         "b/menu.xlsx → menu.xlsx\nc/menu.xlsx → menu_2.xlsx")
+        self.page.details_dialog.reject()
+        with patch("tools.file_grouping.qt_page.QFileDialog.getExistingDirectory", return_value=str(self.root)):
+            self.click(self.page.export_button)
+        output = self.page.exported.output_dir / "其他"
+        self.assertEqual({p.name for p in output.iterdir()}, {"menu.xlsx", "menu_2.xlsx"})
+        self.assertEqual((output / "menu.xlsx").read_bytes(), first.read_bytes())
+        self.assertEqual((output / "menu_2.xlsx").read_bytes(), second.read_bytes())
+        self.page.pending_only.click()
+        self.assertEqual(self.page.counts.text(), "3 个文件，1 个分组")
+        self.assertIsNone(self.page.exported)
+        self.errors.assert_not_called()
+
+    def test_pending_only_empty_result_and_input_mode_switch(self):
+        self.book("done.xlsx", [("原文", "done")])
+        self.page.pending_only.click()
+        self.click(self.page.scan_button)
+        self.assertEqual(self.page.model.rowCount(), 0)
+        self.assertIn("没有待译文件", self.page.status.text())
+        self.assertFalse(self.page.export_button.isEnabled())
+        self.page.pending_only.click()
+        self.assertTrue(self.page.export_button.isEnabled())
+        self.page.flatten.click()
+        self.page.input_kind.setCurrentIndex(1)
+        self.assertTrue(self.page.flatten.isHidden())
+        self.assertFalse(self.page.pending_only.isHidden())
+        path = self.book("merged.xlsx", [["a.xlsx", "待译", None], ["b.xlsx", "已译", "done"]],
+                         headers=("File", "MsgStr", "fr"))
+        self.page.source_picker.set_path(str(path))
+        self.page.pending_only.click()
+        self.click(self.page.scan_button)
+        self.assertEqual(self.page.model.index(0, 1).data(), "1")
+        with patch("tools.file_grouping.qt_page.QFileDialog.getExistingDirectory", return_value=str(self.root)):
+            self.click(self.page.export_button)
+        self.assertTrue((self.page.exported.output_dir / "其他.xlsx").is_file())
+        self.page.input_kind.setCurrentIndex(0)
+        self.assertFalse(self.page.flatten.isHidden())
+        self.errors.assert_not_called()
+
     def test_every_input_invalidates_old_scan_and_export(self):
         self.book("a.xlsx", [("原文", None)])
         for field, value in ((self.page.source_header, "Other"), (self.page.target_header, "translation"),

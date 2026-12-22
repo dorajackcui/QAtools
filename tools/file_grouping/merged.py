@@ -29,7 +29,7 @@ class MergedGroupingResult:
 
     @property
     def can_export(self) -> bool:
-        return bool(self.files) and not self.issues
+        return bool(self.groups) and not self.issues
 
 
 def _filename(value) -> str:
@@ -185,6 +185,7 @@ def export_merged_groups(result: MergedGroupingResult, output_dir: str | Path,
     _check_input(result)
     _, filename_index = _filename_index(result.filename_column)
     owners = {file.as_posix().casefold(): group.name for group in result.groups for file in group.files}
+    excluded = {file.path.as_posix().casefold() for file in result.files if not file.pending_rows} - owners.keys()
     books, sheets, styles, copied = {}, {}, {}, 0
     workbook = load_workbook(result.input_file, read_only=True, data_only=False)
     try:
@@ -200,6 +201,8 @@ def export_merged_groups(result: MergedGroupingResult, output_dir: str | Path,
                 if all(_empty(cell.value) for cell in row):
                     continue
                 key = _filename(_value(row, filename_index)).casefold()
+                if key in excluded:
+                    continue
                 group = owners.get(key)
                 if group is None:
                     raise ValueError("文件名或合并表内容已变化，请重新扫描。")

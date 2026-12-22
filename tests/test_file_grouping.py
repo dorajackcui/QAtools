@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from openpyxl import Workbook, load_workbook
 
-from tools.file_grouping.grouping import export_file_groups, scan_file_groups
+from tools.file_grouping.grouping import export_file_groups, scan_file_groups, select_groups
 
 
 class FileGroupingTests(unittest.TestCase):
@@ -183,6 +183,51 @@ class FileGroupingTests(unittest.TestCase):
                 self.assertEqual(source.stat().st_mtime_ns, before[source][1])
                 self.assertEqual(copied.stat().st_mtime_ns, before[source][1])
         self.assertEqual(len(list(self.output.rglob("*.*"))), 3)
+
+    def test_pending_only_keeps_whole_files_even_with_zero_chinese_characters(self):
+        pending = self.book("sub/mixed.xlsx", [("已译", "done")], extra_sheets=(
+            ("Other", [["MsgStr", "fr"], ["abc", " "]]),))
+        self.book("done.xlsx", [("原文", "done"), ("另一个", "=A2")])
+        self.book("blank.xlsx", [(None, None), (" ", None)])
+        scan = self.scan()
+        selected = select_groups(scan, pending_only=True)
+        self.assertEqual(len(scan.groups[0].files), 3)
+        self.assertEqual(selected.groups[0].files, (Path("sub/mixed.xlsx"),))
+        self.assertEqual(selected.groups[0].unique_chars, 0)
+        progress = []
+        summary = export_file_groups(selected, self.output, progress_callback=lambda *item: progress.append(item))
+        self.assertEqual(progress, [(1, 1)])
+        self.assertEqual(summary.file_count, 1)
+        self.assertEqual((self.output / "其他/sub/mixed.xlsx").read_bytes(), pending.read_bytes())
+
+    def test_pending_only_still_checks_excluded_files_and_blocks_incomplete_scans(self):
+        self.book("todo.xlsx", [("待译", None)])
+        self.book("done.xlsx", [("已译", "done")])
+        selected = select_groups(self.scan(), pending_only=True)
+        self.book("done.xlsx", [("新增", None)])
+        with self.assertRaisesRegex(ValueError, "重新扫描"):
+            export_file_groups(selected, self.output)
+        (self.source / "bad.xlsx").write_bytes(b"broken")
+        incomplete = select_groups(self.scan(), pending_only=True)
+        self.assertFalse(incomplete.can_export)
+        self.assertTrue(incomplete.issues)
+        self.assertFalse(self.output.exists())
+
+    def test_flatten_numbers_collisions_per_group_reserving_existing_names(self):
+        expected = {
+            "文件群1/Menu.xlsx": self.book("a/Menu.xlsx", [("共同", None), ("甲", None)]),
+            "文件群1/menu_3.xlsx": self.book("b/menu.xlsx", [("共同", None), ("乙", None)]),
+            "文件群1/menu_4.xlsx": self.book("c/menu.xlsx", [("共同", None), ("丙", None)]),
+            "文件群1/menu_2.xlsx": self.book("d/menu_2.xlsx", [("共同", None)]),
+            "其他/menu.xlsx": self.book("e/menu.xlsx", [("独立", None)]),
+            "其他/menu_2.xlsx": self.book("f/menu.xlsx", [("完成", "done")]),
+            "其他/menu.xlsm": self.book("g/menu.xlsm", [("另一个", None)]),
+        }
+        summary = export_file_groups(self.scan(), self.output, flatten=True)
+        self.assertEqual(summary.file_count, len(expected))
+        actual = {p.relative_to(self.output).as_posix(): p.read_bytes()
+                  for p in self.output.rglob("*") if p.is_file()}
+        self.assertEqual(actual, {name: source.read_bytes() for name, source in expected.items()})
 
     def test_changes_new_files_and_deleted_files_require_new_scan_before_any_output(self):
         path = self.book("a.xlsx", [("文本", None)])

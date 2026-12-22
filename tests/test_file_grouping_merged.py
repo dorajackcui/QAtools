@@ -11,6 +11,7 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.cell.rich_text import CellRichText
 from openpyxl.styles import Font, PatternFill
 
+from tools.file_grouping.grouping import select_groups
 from tools.file_grouping.merged import export_merged_groups, scan_merged_table
 
 
@@ -101,6 +102,27 @@ class MergedGroupingTests(unittest.TestCase):
         finally:
             book.close()
         self.assertEqual(self.input.read_bytes(), before)
+
+    def test_pending_only_selects_whole_virtual_files_across_sheets(self):
+        self.book([["a.xlsx", "已译", "done"], ["b.xlsx", "已译", "done"]],
+                  extra=(("More", [["File", "MsgStr", "fr"], ["A.xlsx", "abc", None],
+                                   ["c.xlsx", "abc", None], ["d.xlsx", None, "metadata"]]),))
+        result = select_groups(scan_merged_table(self.input), pending_only=True)
+        self.assertEqual([group.name for group in result.groups], ["文件群 1"])
+        summary = export_merged_groups(result, self.output)
+        self.assertEqual(summary.file_count, 1)
+        self.assertFalse((self.output / "其他.xlsx").exists())
+        data = self.read(self.output / "文件群1.xlsx")
+        self.assertEqual(data["Data"][1:], [("a.xlsx", "已译", "done")])
+        self.assertEqual([row[0] for row in data["More"][1:]], ["A.xlsx", "c.xlsx"])
+
+    def test_pending_only_no_work_does_not_create_output(self):
+        self.book([["done.xlsx", "已译", "done"]])
+        result = select_groups(scan_merged_table(self.input), pending_only=True)
+        self.assertFalse(result.can_export)
+        with self.assertRaisesRegex(ValueError, "没有可导出"):
+            export_merged_groups(result, self.output)
+        self.assertFalse(self.output.exists())
 
     def test_case_slashes_and_dot_segments_identify_one_virtual_file(self):
         self.book([["独立", " Folder\\A.xlsx ", None], ["独立", "folder/./a.xlsx", None],

@@ -5,7 +5,7 @@ from pathlib import Path
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
+    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
     QPlainTextEdit, QProgressBar, QPushButton, QTableView, QVBoxLayout,
 )
 
@@ -58,6 +58,7 @@ class FileGroupingPage(AsyncPage):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self._scan_result = None
         self.result = None
         self.exported = None
         self._running = False
@@ -93,6 +94,16 @@ class FileGroupingPage(AsyncPage):
         self.target_header = QLineEdit("fr")
         form.addRow("原文表头", self.source_header)
         form.addRow("译文表头", self.target_header)
+        options = QHBoxLayout()
+        self.pending_only = QCheckBox("仅导出待译文件")
+        self.pending_only.setToolTip("只保留至少有一行原文非空、译文为空的文件，文件内的已译行也会保留。")
+        self.flatten = QCheckBox("组内平铺文件")
+        self.flatten.setToolTip("各组内不保留来源子目录，同名文件自动加序号。点击组名可查看改名结果。")
+        for option in (self.pending_only, self.flatten):
+            options.addWidget(option)
+            option.toggled.connect(self._refresh_groups)
+        options.addStretch(1)
+        form.addRow("导出选项", options)
         for field in (self.filename_column, self.source_header, self.target_header):
             form.labelForField(field).setMinimumWidth(112)
         inputs.addLayout(form)
@@ -157,7 +168,7 @@ class FileGroupingPage(AsyncPage):
 
     def _invalidate(self, *_):
         self._generation += 1
-        self.result = self.exported = None
+        self._scan_result = self.result = self.exported = None
         self.model.set_result(None)
         self.counts.setText("输入已变化，请扫描分组")
         self.status.clear()
@@ -178,6 +189,7 @@ class FileGroupingPage(AsyncPage):
         merged = self.input_kind.currentData() == "merged"
         self.input_preview.folder = not merged
         self.input_form.setRowVisible(self.filename_column, merged)
+        self.flatten.setVisible(not merged)
         self.source_picker.choose_button.setText("选择表格" if merged else "选择目录")
         self.source_picker.line_edit.setPlaceholderText("选择 .xlsx / .xlsm 合并表" if merged else "递归扫描 .xlsx / .xlsm")
         self.source_picker.clear()
@@ -208,11 +220,8 @@ class FileGroupingPage(AsyncPage):
 
         def ready(result):
             if generation == self._generation:
-                self.result = result
-                self.model.set_result(result)
-                self.counts.setText(f"{len(result.files)} 个文件，{len(result.groups)} 个分组")
-                self.status.setText(f'扫描不完整，{len(result.issues)} 处问题。<a href="issues">查看问题</a>'
-                                    if result.issues else "扫描完成，点击组名查看文件。")
+                self._scan_result = result
+                self._refresh_groups()
             self._busy(False)
 
         options = {"source_header": self.source_header.text(), "target_header": self.target_header.text(),
@@ -222,13 +231,42 @@ class FileGroupingPage(AsyncPage):
         self.run_in_background(scan_function, args=(self.source_picker.path(),), kwargs=options,
                                on_success=ready, on_error=self._failed)
 
+    def _refresh_groups(self):
+        if self._scan_result is None:
+            return
+        from .grouping import select_groups
+
+        self.exported = None
+        self.status.setToolTip("")
+        self.details_dialog.reject()
+        self.result = select_groups(self._scan_result, pending_only=self.pending_only.isChecked())
+        self.model.set_result(self.result)
+        count = sum(len(group.files) for group in self.result.groups)
+        skipped = len(self.result.files) - count
+        counts = f"{count} 个文件，{len(self.result.groups)} 个分组"
+        if skipped:
+            counts += f"（已排除 {skipped} 个无需翻译的文件）"
+        self.counts.setText(counts)
+        if self.result.issues:
+            self.status.setText(f'扫描不完整，{len(self.result.issues)} 处问题。<a href="issues">查看问题</a>')
+        elif not count:
+            self.status.setText("没有待译文件。" if skipped else "没有可导出的文件。")
+        else:
+            self.status.setText("扫描完成，点击组名查看文件。")
+        self.export_button.setEnabled(not self._running and self.result.can_export)
+
     def show_group(self, index):
         if self.result is None or not index.isValid():
             return
         group = self.result.groups[index.row()]
         self.details_dialog.setWindowTitle(f"{group.name}（{len(group.files)} 个文件）")
         self.details_note.setText("各文件独立，可以分别分配。" if group.name == "其他" else "同群文件存在直接或间接的重复原文，建议一起分配。")
-        self.details_text.setPlainText("\n".join(path.as_posix() for path in group.files))
+        if self.input_kind.currentData() == "folder" and self.flatten.isChecked():
+            from .grouping import group_output_paths
+            lines = [f"{path.as_posix()} → {target.name}" for path, target in group_output_paths(group, flatten=True)]
+        else:
+            lines = [path.as_posix() for path in group.files]
+        self.details_text.setPlainText("\n".join(lines))
         self.details_dialog.open()
 
     def _open_status(self, link):
@@ -266,13 +304,15 @@ class FileGroupingPage(AsyncPage):
                 self.status.setToolTip(str(summary.output_dir))
             self._busy(False)
 
-        self.run_in_background(export_function, args=(result, output), kwargs={
-            "progress_callback": self.progress_changed.emit}, on_success=exported, on_error=self._failed)
+        options = {"progress_callback": self.progress_changed.emit}
+        if kind == "folder":
+            options["flatten"] = self.flatten.isChecked()
+        self.run_in_background(export_function, args=(result, output), kwargs=options,
+                               on_success=exported, on_error=self._failed)
 
     def _failed(self, message):
         from html import escape
-        self.result = self.exported = None
-        self.model.set_result(None)
+        self._invalidate()
         self.counts.setText("请重新扫描")
         self.status.setText(escape(message))
         self._busy(False)
