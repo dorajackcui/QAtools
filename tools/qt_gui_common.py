@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import gc
 import os
 import sys
 from typing import Any
 
-from PySide6.QtCore import QEvent, QObject, QPointF, QRunnable, QRectF, Qt, QThreadPool, Signal, Slot
+from PySide6.QtCore import QEvent, QObject, QPointF, QRunnable, QRectF, Qt, QThreadPool, QTimer, Signal, Slot
 from PySide6.QtGui import QColor, QFontDatabase, QPainter, QPainterPath, QPalette, QPen
 from PySide6.QtWidgets import (
     QApplication,
@@ -612,6 +613,7 @@ class WorkerSignals(QObject):
     succeeded = Signal(object)
     failed = Signal(str)
     progress = Signal(int, int)
+    finished = Signal()
 
 
 class BackgroundWorker(QRunnable):
@@ -628,8 +630,37 @@ class BackgroundWorker(QRunnable):
             result = self.function(*self.args, **self.kwargs)
         except Exception as exc:  # noqa: BLE001 - errors are shown in the GUI
             self.signals.failed.emit(str(exc))
+        else:
+            self.signals.succeeded.emit(result)
+        finally:
+            self.signals.finished.emit()
+
+
+class _IdleCollectionTimer(QTimer):
+    """Coalesce task completions across pages and finalize Qt objects on the GUI thread."""
+
+    def __init__(self, app: QApplication) -> None:
+        super().__init__(app)
+        self.setSingleShot(True)
+        self.setInterval(1500)
+        self.timeout.connect(self._collect)
+
+    @Slot()
+    def _collect(self) -> None:
+        if QThreadPool.globalInstance().activeThreadCount():
+            self.start()
             return
-        self.signals.succeeded.emit(result)
+        # Closing an openpyxl file leaves workbook / worksheet / cell cycles.
+        # An idle process may never allocate enough to trigger a full collection.
+        gc.collect()
+
+
+def schedule_idle_collection() -> None:
+    app = QApplication.instance()
+    timer = app.findChild(_IdleCollectionTimer)
+    if timer is None:
+        timer = _IdleCollectionTimer(app)
+    timer.start()
 
 
 class AsyncPage(QWidget):
@@ -638,12 +669,19 @@ class AsyncPage(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._thread_pool = QThreadPool.globalInstance()
-        self._workers: set[BackgroundWorker] = set()
+        self._workers: set[WorkerSignals] = set()
 
     def has_running_tasks(self) -> bool:
         """Return whether this page still owns an unfinished worker."""
 
         return bool(self._workers)
+
+    @Slot()
+    def _worker_finished(self) -> None:
+        signals = self.sender()
+        self._workers.discard(signals)
+        signals.deleteLater()
+        schedule_idle_collection()
 
     def run_in_background(
         self,
@@ -656,15 +694,12 @@ class AsyncPage(QWidget):
         kwargs: dict[str, Any] | None = None,
     ) -> None:
         worker = BackgroundWorker(function, *args, **(kwargs or {}))
-        self._workers.add(worker)
-
-        def cleanup() -> None:
-            self._workers.discard(worker)
-
+        # The pool owns the runnable. Keep only its signal sender until delivery:
+        # a cleanup lambda capturing worker would retain its inputs via Qt.
+        self._workers.add(worker.signals)
         worker.signals.succeeded.connect(on_success)
-        worker.signals.succeeded.connect(lambda _result: cleanup())
         worker.signals.failed.connect(on_error)
-        worker.signals.failed.connect(lambda _message: cleanup())
+        worker.signals.finished.connect(self._worker_finished)
         if on_progress is not None:
             worker.signals.progress.connect(on_progress)
         self._thread_pool.start(worker)
@@ -722,6 +757,7 @@ __all__ = [
     "muted_label",
     "parse_positive_int",
     "primary_button",
+    "schedule_idle_collection",
     "section",
     "show_error",
     "show_info",

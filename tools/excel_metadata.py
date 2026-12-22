@@ -12,6 +12,7 @@ from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter
 from openpyxl.utils.exceptions import InvalidFileException
 
+from tools.excel_rows import dispose_workbook, row_values, stored_row
 from tools.header_aliases import SOURCE_HEADER, TARGET_HEADER, HeaderAliases, HeaderAliasStore
 
 
@@ -111,10 +112,7 @@ def detect_source_target_columns(
             raise ValueError(f"工作表不存在: {sheet}")
 
         worksheet = workbook[sheet] if sheet else workbook.active
-        header_row = next(
-            worksheet.iter_rows(min_row=1, max_row=1, values_only=True),
-            (),
-        )
+        header_row = row_values(stored_row(worksheet))
 
         headers = tuple(normalize_header(value) for value in header_row)
         return SourceTargetColumns(
@@ -122,4 +120,4 @@ def detect_source_target_columns(
             detected_target_column=_preferred_header_column(headers, aliases.target, TARGET_HEADER),
         )
     finally:
-        workbook.close()
+        dispose_workbook(workbook)

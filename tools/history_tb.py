@@ -12,7 +12,7 @@ from typing import Any
 from openpyxl import load_workbook
 from openpyxl.utils import column_index_from_string, get_column_letter
 
-from tools.excel_rows import iter_stored_rows, stored_row
+from tools.excel_rows import dispose_workbook, iter_stored_rows, stored_row
 
 
 DEFAULT_HISTORY_SHEET_NAME = "术语表"
@@ -238,7 +238,7 @@ def detect_history_tb_columns(
             target_column=target_column,
         )
     finally:
-        workbook.close()
+        dispose_workbook(workbook)
 
 
 def iter_history_rows(
@@ -310,4 +310,4 @@ def iter_history_rows(
                 )
         return worksheet.title, detected_source_column, detected_target_column, tuple(rows)
     finally:
-        workbook.close()
+        dispose_workbook(workbook)

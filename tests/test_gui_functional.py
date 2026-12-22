@@ -7,6 +7,7 @@ from pathlib import Path
 import tempfile
 import time
 import unittest
+import weakref
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -18,6 +19,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from toolshub_gui import ToolshubApp
+from tools.qt_gui_common import _IdleCollectionTimer
 
 
 class GuiFunctionalTests(unittest.TestCase):
@@ -88,6 +90,54 @@ class GuiFunctionalTests(unittest.TestCase):
         else:
             self.assertEqual(self.errors.call_count, 0, str(self.errors.call_args_list))
             self.assertEqual(self.warnings.call_count, 0, str(self.warnings.call_args_list))
+
+    def test_completed_jobs_release_inputs_callbacks_and_workbook_cycles(self):
+        page = self.window.tool_frames["workflow"]
+        references = []
+        results = []
+
+        class Payload:
+            pass
+
+        def submit(fail):
+            argument = Payload()
+            captured = Payload()
+            references.extend((weakref.ref(argument), weakref.ref(captured)))
+
+            def task(value):
+                workbook = Workbook()
+                try:
+                    workbook.active["A1"] = "data"
+                    references.append(weakref.ref(workbook))
+                    if fail:
+                        raise ValueError("failed")
+                    return value
+                finally:
+                    workbook.close()
+
+            def done(result):
+                captured.result = result
+                results.append("success" if isinstance(result, Payload) else result)
+
+            page.run_in_background(task, args=(argument,), on_success=done, on_error=done)
+
+        submit(False)
+        submit(True)
+        self.assertTrue(page._thread_pool.waitForDone(5000))
+        self.app.processEvents()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        self.assertFalse(page.has_running_tasks())
+        self.assertCountEqual(results, ["success", "failed"])
+        timers = self.app.findChildren(_IdleCollectionTimer)
+        self.assertEqual(len(timers), 1)
+        timer = timers[0]
+        self.assertTrue(timer.isActive())
+        self.addCleanup(timer.setInterval, timer.interval())
+        timer.start(0)
+        self.app.processEvents()
+        self.assertFalse(timer.isActive())
+        self.assertTrue(all(ref() is None for ref in references))
+        self.callback_errors.assert_not_called()
 
     def test_qa_all_checks_and_revision_roundtrip(self):
         source = self.workbook("qa.xlsx", [

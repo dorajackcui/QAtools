@@ -19,6 +19,7 @@ from tools.excel_output import (
     find_last_value_row,
     load_workbook_for_editing,
 )
+from tools.excel_rows import dispose_workbook
 
 
 NBSP = "\u00a0"
@@ -137,33 +138,36 @@ def process_excel(
     )
 
     workbook = load_workbook_for_editing(input_path)
-    worksheet = workbook[sheet] if sheet else workbook.active
-    last_row = find_last_value_row(
-        worksheet,
-        (target_column, destination_column),
-        start_row=start_row,
-    )
+    try:
+        worksheet = workbook[sheet] if sheet else workbook.active
+        last_row = find_last_value_row(
+            worksheet,
+            (target_column, destination_column),
+            start_row=start_row,
+        )
 
-    processed_count = 0
-    changed_count = 0
-    for row_index in range(start_row, last_row + 1):
-        original_value = worksheet[f"{target_column}{row_index}"].value
-        restored_value = restore_french_nbsp(original_value)
-        worksheet[f"{destination_column}{row_index}"] = restored_value
-        processed_count += 1
-        if restored_value != original_value:
-            changed_count += 1
+        processed_count = 0
+        changed_count = 0
+        for row_index in range(start_row, last_row + 1):
+            original_value = worksheet[f"{target_column}{row_index}"].value
+            restored_value = restore_french_nbsp(original_value)
+            worksheet[f"{destination_column}{row_index}"] = restored_value
+            processed_count += 1
+            if restored_value != original_value:
+                changed_count += 1
 
-    workbook.save(output_path)
-    return RestoreSummary(
-        output_path=output_path,
-        worksheet_title=worksheet.title,
-        target_column=target_column,
-        result_column=normalized_result_column,
-        start_row=start_row,
-        processed_count=processed_count,
-        changed_count=changed_count,
-    )
+        workbook.save(output_path)
+        return RestoreSummary(
+            output_path=output_path,
+            worksheet_title=worksheet.title,
+            target_column=target_column,
+            result_column=normalized_result_column,
+            start_row=start_row,
+            processed_count=processed_count,
+            changed_count=changed_count,
+        )
+    finally:
+        dispose_workbook(workbook)
 
 
 def parse_args() -> argparse.Namespace:

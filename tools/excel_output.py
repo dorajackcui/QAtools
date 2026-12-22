@@ -4,10 +4,12 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator
+from copy import copy
 from pathlib import Path
 
 from openpyxl import load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.styles.builtins import styles as builtin_styles
 from openpyxl.utils import column_index_from_string, get_column_letter
 from openpyxl.worksheet.hyperlink import Hyperlink
 
@@ -192,6 +194,8 @@ def add_row_number_hyperlinks(
     normalized_target_column = target_column.strip().upper()
     column_index_from_string(normalized_target_column)
     escaped_sheet_name = target_sheet_name.replace("'", "''")
+    workbook = worksheet.parent
+    needs_hyperlink_style = "Hyperlink" not in workbook.named_styles
     for output_row in range(2, worksheet.max_row + 1):
         row_cell = worksheet.cell(output_row, 1)
         raw_source_row = row_cell.value
@@ -208,6 +212,11 @@ def add_row_number_hyperlinks(
             location=f"'{escaped_sheet_name}'!{normalized_target_column}{source_row}",
             display=str(raw_source_row),
         )
+        if needs_hyperlink_style:
+            # Assigning a missing built-in by name binds openpyxl's global
+            # NamedStyle to this workbook, retaining every sheet after close.
+            workbook.add_named_style(copy(builtin_styles["Hyperlink"]))
+            needs_hyperlink_style = False
         row_cell.style = "Hyperlink"
         row_cell.alignment = Alignment(vertical="top", wrap_text=True)
 

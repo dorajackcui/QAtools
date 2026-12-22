@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import gc
 import unittest
+import weakref
 from pathlib import Path
 from unittest.mock import patch
 
 from openpyxl import Workbook
+from openpyxl.styles import NamedStyle
 
 from tools.excel_output import (
     find_last_value_row,
@@ -30,6 +33,31 @@ from tools.workflow.workflow_runner import (
 
 
 class ExcelOutputPathTests(unittest.TestCase):
+    def test_hyperlink_style_does_not_retain_closed_report(self) -> None:
+        def make_report(custom_style):
+            workbook = Workbook()
+            try:
+                workbook.active.title = "Data"
+                if custom_style:
+                    workbook.add_named_style(NamedStyle(name="Hyperlink", number_format="0.00"))
+                sheet = write_output_table(
+                    workbook, current_sheet_name="Data", sheet_name="Review",
+                    headers=("行号",), rows=((2,), (3,)), row_link_target_column="B",
+                )
+                self.assertEqual(sheet["A2"].style, "Hyperlink")
+                self.assertEqual(sheet["A3"].hyperlink.location, "'Data'!B3")
+                if custom_style:
+                    self.assertEqual(sheet["A2"].number_format, "0.00")
+                return weakref.ref(workbook)
+            finally:
+                workbook.close()
+
+        for custom_style in (False, True):
+            with self.subTest(custom_style=custom_style):
+                report = make_report(custom_style)
+                gc.collect()
+                self.assertIsNone(report())
+
     def test_find_last_value_row_uses_only_selected_columns_with_values(self) -> None:
         workbook = Workbook()
         worksheet = workbook.active

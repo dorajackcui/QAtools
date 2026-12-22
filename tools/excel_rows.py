@@ -15,6 +15,18 @@ from openpyxl.cell.read_only import ReadOnlyCell
 from openpyxl.worksheet._reader import WorkSheetParser
 
 
+def dispose_workbook(workbook):
+    """Close a privately owned workbook and discard its cells after final use."""
+    workbook.close()
+    # close() only closes the ZIP. Drop the large containers now, before the
+    # cyclic collector has to traverse millions of cells on the GUI thread.
+    for worksheet in workbook.worksheets:
+        if workbook.read_only:
+            worksheet._shared_strings.clear()
+        else:
+            worksheet._cells.clear()
+
+
 def iter_stored_rows(worksheet, *, min_row=1, max_row=None, min_col=1,
                      max_col=None, include_empty=False):
     """Yield (original row number, {original column number: cell}).
