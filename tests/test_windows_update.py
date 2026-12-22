@@ -8,6 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -65,6 +66,31 @@ class WindowsUpdateTests(unittest.TestCase):
                 with patch("qatools.windows_update._open_github", return_value=response):
                     with self.assertRaisesRegex(UpdateError, message):
                         self.updater.check()
+
+    def test_rate_limited_api_can_confirm_current_version_on_public_release_page(self) -> None:
+        rate_limit = HTTPError("", 403, "Rate limit exceeded", {"X-RateLimit-Remaining": "0"}, BytesIO())
+        page = BytesIO()
+        page.geturl = lambda: "https://github.com/dorajackcui/QAtools/releases/tag/v0.1.9"
+        with patch("qatools.windows_update._open_github", side_effect=[rate_limit, page]) as opener:
+            self.assertIsNone(self.updater.check())
+        self.assertEqual(opener.call_args.args, ("https://github.com/dorajackcui/QAtools/releases/latest", "text/html"))
+
+    def test_rate_limited_api_reports_newer_version_without_making_it_downloadable(self) -> None:
+        rate_limit = HTTPError("", 429, "Too many requests", {}, BytesIO())
+        page = BytesIO()
+        page.geturl = lambda: "https://github.com/dorajackcui/QAtools/releases/tag/v0.1.10"
+        with patch("qatools.windows_update._open_github", side_effect=[rate_limit, page]):
+            with self.assertRaisesRegex(UpdateError, r"v0\.1\.10.*校验信息"):
+                self.updater.check()
+        self.assertFalse(self.updater.cache_dir.exists())
+
+    def test_rate_limited_api_does_not_treat_an_unrelated_page_as_current(self) -> None:
+        rate_limit = HTTPError("", 403, "Rate limit exceeded", {"X-RateLimit-Remaining": "0"}, BytesIO())
+        page = BytesIO()
+        page.geturl = lambda: "https://github.com/another/QAtools/releases/tag/v0.1.9"
+        with patch("qatools.windows_update._open_github", side_effect=[rate_limit, page]):
+            with self.assertRaisesRegex(UpdateError, "GitHub 暂时限制更新检查"):
+                self.updater.check()
 
     def test_invalid_download_can_be_retried_and_is_rechecked_before_launch(self) -> None:
         with patch("qatools.windows_update._open_github", return_value=BytesIO(json.dumps(RELEASE).encode())):

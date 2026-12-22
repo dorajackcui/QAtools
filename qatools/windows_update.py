@@ -18,6 +18,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 _REPOSITORY = "dorajackcui/QAtools"
 _LATEST_RELEASE_URL = f"https://api.github.com/repos/{_REPOSITORY}/releases/latest"
+_LATEST_RELEASE_PAGE = f"https://github.com/{_REPOSITORY}/releases/latest"
 _VERSION = r"(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){2}"
 _ARCHITECTURES = {"x64", "x86"}
 _CACHED_INSTALLER = re.compile(rf"QAtools-v{_VERSION}-windows-(?:x64|x86)-setup\.exe")
@@ -75,6 +76,22 @@ def _open_github(url: str, accept: str):
     return build_opener(_HttpsRedirectHandler()).open(request, timeout=15)
 
 
+def _public_latest_version() -> str | None:
+    """Read the version from GitHub's public Latest Release redirect."""
+    try:
+        with _open_github(_LATEST_RELEASE_PAGE, "text/html") as response:
+            url = urlsplit(response.geturl())
+    except HTTPError as exc:
+        exc.close()
+        return None
+    except (OSError, HTTPException, UpdateError, ValueError):
+        return None
+    if url.scheme != "https" or url.netloc.lower() != "github.com":
+        return None
+    match = re.fullmatch(rf"/{re.escape(_REPOSITORY)}/releases/tag/v({_VERSION})", url.path, flags=re.IGNORECASE)
+    return match[1] if match else None
+
+
 class WindowsUpdate:
     def __init__(self, version: str, architecture: str, cache_dir: Path) -> None:
         self.version = version
@@ -112,6 +129,14 @@ class WindowsUpdate:
             exc.close()
             if exc.code == 404:
                 return None
+            if exc.code in (403, 429):
+                public_version = _public_latest_version()
+                if public_version is not None:
+                    if not self.is_newer(public_version):
+                        return None
+                    raise UpdateError(f"发现新版本 v{public_version}，暂时无法读取安装包校验信息，请稍后重试。") from exc
+                if exc.code == 429 or (exc.headers and exc.headers.get("X-RateLimit-Remaining") == "0"):
+                    raise UpdateError("GitHub 暂时限制更新检查，请稍后重试。") from exc
             raise UpdateError("暂时无法检查更新，请稍后重试。") from exc
         except (OSError, HTTPException) as exc:
             raise UpdateError("无法连接 GitHub，请检查网络后重试。") from exc
