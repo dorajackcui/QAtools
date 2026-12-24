@@ -73,10 +73,8 @@ class FileCollectorPage(AsyncPage):
         self.source_picker = PathPicker("来源目录", choose_text="选择目录")
         self.output_picker = PathPicker("新输出目录", choose_text="选择位置")
         for picker in (self.source_picker, self.output_picker):
-            picker.line_edit.setReadOnly(False)
             picker.line_edit.setClearButtonEnabled(True)
             picker.line_edit.textChanged.connect(self._invalidate)
-            picker.line_edit.textChanged.connect(picker.line_edit.setToolTip)
         self.output_picker.line_edit.setPlaceholderText("必填：尚不存在的新目录")
         inputs.addWidget(self.source_picker)
         inputs.addWidget(self.output_picker)
@@ -146,6 +144,7 @@ class FileCollectorPage(AsyncPage):
         actions.addWidget(self.run_button)
         outer.addWidget(self.action_bar)
         self.source_picker.choose_button.clicked.connect(self.choose_source)
+        self.source_picker.path_selected.connect(self._suggest_output)
         self.output_picker.choose_button.clicked.connect(self.choose_output)
         self.import_button.clicked.connect(self.import_names)
         self.preview_button.clicked.connect(self.preview)
@@ -164,12 +163,13 @@ class FileCollectorPage(AsyncPage):
     def choose_source(self):
         path = QFileDialog.getExistingDirectory(self, "选择来源目录", self.source_picker.path())
         if path:
-            suggest = not self.output_picker.path() or self.output_picker.path() == self._suggested_output
-            self.source_picker.set_path(path)
-            if suggest:
-                source = Path(path)
-                self._suggested_output = str(source.parent / f"{source.name}_selected")
-                self.output_picker.set_path(self._suggested_output)
+            self.source_picker.select_path(path)
+
+    def _suggest_output(self, path):
+        if not self.output_picker.path() or self.output_picker.path() == self._suggested_output:
+            source = Path(path)
+            self._suggested_output = str(source.parent / f"{source.name}_selected")
+            self.output_picker.set_path(self._suggested_output)
 
     def choose_output(self):
         path = QFileDialog.getExistingDirectory(self, "选择输出位置（将在其中新建结果目录）")

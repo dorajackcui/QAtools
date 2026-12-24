@@ -23,7 +23,7 @@
 
 ## 使用
 
-GUI：打开 QAtools，在“文件与表格”区域选择“合并表格”。
+打开 QAtools，在“文件与表格”区域选择“合并表格”，选择目录或[粘贴路径](../../docs/gui-conventions.md#路径输入)。
 
 Windows 文件夹右键“合并表格”可打开该页面并填入所选目录，确认表头选项后点击运行。
 菜单安装方式见 [Windows 安装说明](../../packaging/README-Windows.txt)。

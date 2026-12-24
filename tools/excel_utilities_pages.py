@@ -34,9 +34,7 @@ class UtilityPage(AsyncPage):
         self.add_source_picker()
         self.input_picker = self.make_picker(self.input_title, "选择目录")
         self.output_picker = self.make_picker("新输出目录（可选）", "选择位置")
-        self.output_picker.line_edit.setReadOnly(False)
         self.output_picker.line_edit.setClearButtonEnabled(True)
-        self.output_picker.line_edit.textChanged.connect(self.output_picker.line_edit.setToolTip)
         self.output_picker.line_edit.setPlaceholderText(self.output_hint)
         self.input_picker.choose_button.clicked.connect(lambda: self.choose_folder(self.input_picker))
         self.output_picker.choose_button.clicked.connect(self.choose_output)
@@ -112,14 +110,13 @@ class UtilityPage(AsyncPage):
         self.input_preview = ExcelColumnSelector(self, self.input_picker, self.sheet, folder=True,
                                                exclusions=(self.output_picker,),
                                                exclude_names=exclude_names, choices=choices)
+        self.input_picker.path_selected.connect(self.input_preview.open_preview)
         self.output_picker.line_edit.textChanged.connect(self.input_preview.invalidate)
 
     def choose_folder(self, picker):
         path = QFileDialog.getExistingDirectory(self, "选择目录", picker.path())
         if path:
-            picker.set_path(path)
-            if picker is self.input_picker and hasattr(self, "input_preview"):
-                self.input_preview.open_preview()
+            picker.select_path(path)
 
     def choose_output(self):
         parent = QFileDialog.getExistingDirectory(self, "选择输出位置（将在其中新建结果目录）")

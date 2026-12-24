@@ -114,6 +114,8 @@ class WorkflowSettingsMixin:
 
         self.history_picker = PathPicker("历史 TB（可选）", allow_clear=True)
         self.history_picker.choose_button.clicked.connect(self.choose_history_file)
+        self.history_picker.path_selected.connect(lambda: self.refresh_history_sheets(preview_columns=True))
+        self.history_picker.line_edit.textEdited.connect(self._history_input_edited)
         self.history_picker.clear_button.clicked.connect(self.clear_history_fields)
         layout.addWidget(self.history_picker)
         history_scope = QHBoxLayout()

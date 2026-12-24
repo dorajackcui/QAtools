@@ -121,6 +121,8 @@ class WorkflowPage(WorkflowSettingsMixin, AsyncPage):
         box, layout = section("输入与范围")
         self.input_picker = PathPicker("输入 Excel")
         self.input_picker.choose_button.clicked.connect(self.choose_input_file)
+        self.input_picker.path_selected.connect(self._read_input)
+        self.input_picker.line_edit.textEdited.connect(self._input_edited)
         layout.addWidget(self.input_picker)
         scope = QHBoxLayout()
         self.sheet = QComboBox()
@@ -348,7 +350,14 @@ class WorkflowPage(WorkflowSettingsMixin, AsyncPage):
 
     def choose_input_file(self) -> None:
         if path := _choose_excel(self, "选择 Excel 文件"):
-            self.load_input_file(path, preview_columns=True)
+            self.input_picker.select_path(path)
+
+    def _input_edited(self) -> None:
+        self._reset_workflow_report()
+        self.output_preview.clear()
+        _set_combo_values(self.sheet, ())
+        self.source_column.clear()
+        self.target_column.clear()
 
     def _settings_parent(self, name: str) -> QWidget:
         dialogs = {
@@ -361,7 +370,10 @@ class WorkflowPage(WorkflowSettingsMixin, AsyncPage):
 
     def load_input_file(self, path: str, *, show_error: bool = True, preview_columns: bool = False) -> None:
         self.input_picker.set_path(path)
-        self.output_preview.setText(f"输出文件：{build_workflow_output_path(path).name}")
+        self._read_input(path, show_error=show_error, preview_columns=preview_columns)
+
+    def _read_input(self, path: str, *, show_error: bool = True, preview_columns: bool = True) -> None:
+        self.output_preview.clear()
         try:
             choices = list_workbook_sheets(path)
         except Exception as exc:  # noqa: BLE001
@@ -369,6 +381,7 @@ class WorkflowPage(WorkflowSettingsMixin, AsyncPage):
             if show_error:
                 _show_error(self, "读取失败", str(exc))
             return
+        self.output_preview.setText(f"输出文件：{build_workflow_output_path(path).name}")
         selected = choices.default_sheet or (choices.sheet_names[0] if choices.sheet_names else "")
         _set_combo_values(self.sheet, choices.sheet_names, selected)
         if preview_columns:
@@ -399,13 +412,15 @@ class WorkflowPage(WorkflowSettingsMixin, AsyncPage):
             self._settings_parent("term"),
             "选择术语历史 TB Excel 文件",
         ):
-            self.history_picker.set_path(path)
-            self.refresh_history_sheets(preview_columns=True)
+            self.history_picker.select_path(path)
 
-    def clear_history_fields(self) -> None:
+    def _history_input_edited(self) -> None:
         _set_combo_values(self.history_sheet, ())
         self.history_source.clear()
         self.history_target.clear()
+
+    def clear_history_fields(self) -> None:
+        self._history_input_edited()
         self.history_start_row.setValue(2)
 
     def refresh_history_sheets(self, *, show_error: bool = True, selected: str = "", preview_columns: bool = False) -> None:

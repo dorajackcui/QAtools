@@ -47,6 +47,8 @@ class FrenchNbspPage(AsyncPage):
         input_box, input_layout = section("输入与范围")
         self.input_picker = PathPicker("输入 Excel")
         self.input_picker.choose_button.clicked.connect(self.choose_input)
+        self.input_picker.path_selected.connect(self._read_input)
+        self.input_picker.line_edit.textEdited.connect(self._input_edited)
         input_layout.addWidget(self.input_picker)
         scope = QHBoxLayout()
         self.sheet = QComboBox()
@@ -94,16 +96,25 @@ class FrenchNbspPage(AsyncPage):
 
     def choose_input(self) -> None:
         if path := _choose_excel(self, "选择 Excel 文件"):
-            self.load_input_file(path, preview_columns=True)
+            self.input_picker.select_path(path)
+
+    def _input_edited(self) -> None:
+        _set_combo_values(self.sheet, ())
+        self.target_column.clear()
+        self.preview.clear()
 
     def load_input_file(self, path: str, *, reset_options: bool = False, show_error: bool = True,
                         preview_columns: bool = False) -> bool:
+        self.input_picker.set_path(path)
+        return self._read_input(path, reset_options=reset_options, show_error=show_error, preview_columns=preview_columns)
+
+    def _read_input(self, path: str, *, reset_options: bool = False, show_error: bool = True,
+                    preview_columns: bool = True) -> bool:
         if reset_options:
             self.result_column.clear()
             self.start_row.setValue(2)
         self.target_column.clear()
         self.preview.clear()
-        self.input_picker.set_path(path)
         try:
             choices = list_workbook_sheets(path)
         except Exception as exc:  # noqa: BLE001

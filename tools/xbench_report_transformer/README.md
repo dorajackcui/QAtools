@@ -39,7 +39,7 @@ python3 tools/xbench_report_transformer/transform_xbench_report_gui.py
 qatools gui
 ```
 
-GUI 会自动读取工作表列表，输出文件沿用默认命名规则。
+选择报告或[粘贴路径](../../docs/gui-conventions.md#路径输入)后，GUI 会自动读取工作表列表，输出文件沿用默认命名规则。
 
 ## 实现位置
 

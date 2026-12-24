@@ -30,6 +30,8 @@ class XbenchPage(AsyncPage):
         input_box, input_layout = section("输入与范围")
         self.input_picker = PathPicker("Xbench QA Report")
         self.input_picker.choose_button.clicked.connect(self.choose_input)
+        self.input_picker.path_selected.connect(self._read_input)
+        self.input_picker.line_edit.textEdited.connect(self._input_edited)
         input_layout.addWidget(self.input_picker)
         row = QHBoxLayout()
         self.sheet = QComboBox()
@@ -48,9 +50,15 @@ class XbenchPage(AsyncPage):
 
     def choose_input(self) -> None:
         path = _choose_excel(self, "选择 Xbench QA Report Excel 文件")
-        if not path:
-            return
-        self.input_picker.set_path(path)
+        if path:
+            self.input_picker.select_path(path)
+
+    def _input_edited(self) -> None:
+        self.sheet.clear()
+        self.preview.clear()
+
+    def _read_input(self, path: str) -> None:
+        self._input_edited()
         try:
             choices = list_workbook_sheets(path)
         except Exception as exc:  # noqa: BLE001

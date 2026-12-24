@@ -34,7 +34,7 @@ qatools gui
 统一 GUI 会自动识别工作表首行的 Target 列；匹配优先级、冲突处理及自定义配置见
 [GUI 表头别名设置](../../docs/gui-conventions.md#表头别名)。
 
-手动选择文件后自动[预览表头及前 5 行](../../docs/gui-conventions.md#选列预览)，在弹窗中选择 Target 和可选结果列，确认后回填。
+选择文件或[粘贴路径](../../docs/gui-conventions.md#路径输入)后自动[预览表头及前 5 行](../../docs/gui-conventions.md#选列预览)，在弹窗中选择 Target 和可选结果列，确认后回填。
 
 Windows 文件右键“法语 NBSP 修复”会打开该页面并直接执行：使用工作簿默认选中的
 可见工作表，识别首行 Target 列，从第 2 行开始处理，结果列留空，不沿用上次手动设置的范围。

@@ -50,6 +50,8 @@ class ExcelBatcherPage(AsyncPage):
         input_box, input_layout = section("输入与范围")
         self.split_input = PathPicker("输入 Excel")
         self.split_input.choose_button.clicked.connect(self.choose_split_input)
+        self.split_input.path_selected.connect(self._read_split_input)
+        self.split_input.line_edit.textEdited.connect(self._split_input_edited)
         input_layout.addWidget(self.split_input)
         row = QHBoxLayout()
         self.split_sheet = QComboBox()
@@ -115,9 +117,14 @@ class ExcelBatcherPage(AsyncPage):
 
     def choose_split_input(self) -> None:
         path = _choose_excel(self, "选择要拆分的 Excel 文件")
-        if not path:
-            return
-        self.split_input.set_path(path)
+        if path:
+            self.split_input.select_path(path)
+
+    def _split_input_edited(self) -> None:
+        self.split_sheet.clear()
+        self.split_preview.clear()
+
+    def _read_split_input(self, path: str) -> None:
         try:
             choices = list_workbook_sheets(path)
         except Exception as exc:  # noqa: BLE001
@@ -136,7 +143,7 @@ class ExcelBatcherPage(AsyncPage):
     def update_split_preview(self, _path: str = "") -> None:
         if self.split_output.path():
             output = self.split_output.path()
-        elif self.split_input.path():
+        elif self.split_input.path() and Path(self.split_input.path()).name:
             output = str(build_batch_output_dir(self.split_input.path()))
         else:
             output = ""

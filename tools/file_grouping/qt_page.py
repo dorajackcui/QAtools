@@ -77,11 +77,9 @@ class FileGroupingPage(AsyncPage):
         kind_row.addWidget(self.input_kind, 1)
         inputs.addLayout(kind_row)
         self.source_picker = PathPicker("来源", choose_text="选择目录")
-        self.source_picker.line_edit.setReadOnly(False)
         self.source_picker.line_edit.setClearButtonEnabled(True)
         self.source_picker.line_edit.setPlaceholderText("递归扫描 .xlsx / .xlsm")
         self.source_picker.choose_button.clicked.connect(self.choose_source)
-        self.source_picker.line_edit.textChanged.connect(self.source_picker.line_edit.setToolTip)
         inputs.addWidget(self.source_picker)
         form = QFormLayout()
         form.setHorizontalSpacing(8)
@@ -112,6 +110,7 @@ class FileGroupingPage(AsyncPage):
                                                choices=(ColumnChoice("文件名列", self.filename_column),
                                                         ColumnChoice("原文列", self.source_header, "header"),
                                                         ColumnChoice("译文列", self.target_header, "header")))
+        self.source_picker.path_selected.connect(self.input_preview.open_preview)
         outer.addWidget(self.inputs)
         for field in (self.source_picker.line_edit, self.filename_column, self.source_header, self.target_header):
             field.textChanged.connect(self._invalidate)
@@ -182,8 +181,7 @@ class FileGroupingPage(AsyncPage):
         else:
             path = QFileDialog.getExistingDirectory(self, "选择来源目录", self.source_picker.path())
         if path:
-            self.source_picker.set_path(path)
-            self.input_preview.open_preview()
+            self.source_picker.select_path(path)
 
     def _kind_changed(self, *_):
         merged = self.input_kind.currentData() == "merged"

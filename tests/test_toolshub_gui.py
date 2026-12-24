@@ -41,6 +41,7 @@ from tools.qt_gui_common import (  # noqa: E402
     FOCUS_COLOR,
     MUTED_TEXT_COLOR,
     PRIMARY_COLOR,
+    PathPicker,
     TEXT_COLOR,
     configure_qt_application,
 )
@@ -373,17 +374,19 @@ class ToolshubLayoutTests(unittest.TestCase):
         finally:
             window.close()
 
-    def test_workflow_file_path_is_read_only_and_button_driven(self) -> None:
+    def test_file_and_directory_paths_are_editable_across_all_pages(self) -> None:
         window = self.make_app()
         try:
-            workflow = window.tool_frames["workflow"]
-            self.assertTrue(workflow.input_picker.line_edit.isReadOnly())
-            self.assertIsInstance(workflow.input_picker.line_edit, QLineEdit)
-            workflow.input_picker.set_path(r"C:\very\long\folder\sample.xlsx")
-            self.assertEqual(
-                workflow.input_picker.path(),
-                r"C:\very\long\folder\sample.xlsx",
-            )
+            window.preload_pages()
+            for key, page in window.tool_frames.items():
+                if key == "settings":
+                    continue
+                with self.subTest(tool=key):
+                    pickers = page.findChildren(PathPicker)
+                    self.assertTrue(pickers)
+                    for picker in pickers:
+                        self.assertIsInstance(picker.line_edit, QLineEdit)
+                        self.assertFalse(picker.line_edit.isReadOnly())
         finally:
             window.close()
 

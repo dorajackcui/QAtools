@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from PySide6.QtWidgets import (
     QCheckBox,
     QFileDialog,
@@ -87,6 +89,7 @@ class PhraseLoomPage(AsyncPage):
                                                choices=(ColumnChoice("Source 列", self.source_column, "index"),
                                                         ColumnChoice("Target 列", self.target_column, "index"),
                                                         ColumnChoice("Context 列", self.context_column, "index", optional=True)))
+        self.input_picker.path_selected.connect(self.input_preview.open_preview)
         layout.addWidget(input_box)
 
         options_box, options_layout = section("导出选项")
@@ -120,8 +123,7 @@ class PhraseLoomPage(AsyncPage):
 
     def choose_input(self) -> None:
         if path := _choose_excel(self, "选择原始 Excel"):
-            self.input_picker.set_path(path)
-            self.input_preview.open_preview()
+            self.input_picker.select_path(path)
 
     def choose_tag_config(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
@@ -136,7 +138,7 @@ class PhraseLoomPage(AsyncPage):
     def update_preview(self, _path: str = "") -> None:
         path = self.input_picker.path()
         self.preview.setText(
-            f"输出文件：{default_strings_output_path(path).name}" if path else ""
+            f"输出文件：{default_strings_output_path(path).name}" if path and Path(path).name else ""
         )
 
     def _set_running(self, running: bool) -> None:

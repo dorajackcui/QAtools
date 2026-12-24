@@ -9,7 +9,7 @@ import sys
 from typing import Any
 
 from PySide6.QtCore import QEvent, QObject, QPointF, QRunnable, QRectF, Qt, QThreadPool, QTimer, Signal, Slot
-from PySide6.QtGui import QColor, QFontDatabase, QPainter, QPainterPath, QPalette, QPen
+from PySide6.QtGui import QAction, QColor, QFontDatabase, QKeySequence, QPainter, QPainterPath, QPalette, QPen
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -564,8 +564,56 @@ def horizontal_rule() -> QFrame:
     return rule
 
 
+def _path_text(text: str) -> str:
+    text = text.strip()
+    # Explorer's "Copy as path" surrounds a single path with double quotes.
+    if len(text) >= 2 and text[0] == text[-1] == '"' and '"' not in text[1:-1]:
+        return text[1:-1]
+    return text
+
+
+class _PathLineEdit(QLineEdit):
+    def contextMenuEvent(self, event) -> None:
+        # Qt's native menu calls its C++ paste slot directly, bypassing our override.
+        menu = self.createStandardContextMenu()
+        paste = menu.findChild(QAction, "edit-paste")
+        if paste is not None:
+            paste.triggered.disconnect()
+            paste.triggered.connect(self.paste)
+        menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        menu.popup(event.globalPos())
+
+    def keyPressEvent(self, event) -> None:
+        if event.matches(QKeySequence.StandardKey.Paste):
+            self.paste()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            # Confirm the path without also accepting the enclosing settings dialog.
+            event.accept()
+
+    def paste(self) -> None:
+        data = QApplication.clipboard().mimeData()
+        if data is None or self.isReadOnly():
+            return
+        urls = data.urls()
+        if len(urls) == 1 and urls[0].isLocalFile():
+            text = urls[0].toLocalFile()
+        else:
+            text = _path_text(data.text())
+        if not text or "\n" in text or "\r" in text:
+            return
+        if not self.hasSelectedText() and os.path.isabs(text):
+            self.selectAll()
+        self.insert(text)
+        if self.isModified():
+            self.editingFinished.emit()
+
+
 class PathPicker(QWidget):
     path_changed = Signal(str)
+    path_selected = Signal(str)
 
     def __init__(
         self,
@@ -581,8 +629,9 @@ class PathPicker(QWidget):
         layout.setSpacing(8)
         title = QLabel(label)
         title.setMinimumWidth(112)
-        self.line_edit = QLineEdit()
-        self.line_edit.setReadOnly(True)
+        self.line_edit = _PathLineEdit()
+        self.line_edit.textChanged.connect(self.line_edit.setToolTip)
+        self.line_edit.editingFinished.connect(self._finish_edit)
         self.line_edit.setPlaceholderText("尚未选择")
         self.line_edit.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.choose_button = QPushButton(choose_text)
@@ -596,13 +645,25 @@ class PathPicker(QWidget):
             layout.addWidget(self.clear_button)
 
     def path(self) -> str:
-        return self.line_edit.text().strip()
+        return _path_text(self.line_edit.text())
 
     def set_path(self, path: str) -> None:
-        normalized = str(path or "")
-        self.line_edit.setText(normalized)
-        self.line_edit.setToolTip(normalized)
+        """Populate a field without triggering selection checks or Excel previews."""
+        normalized = _path_text(str(path or ""))
+        if self.line_edit.text() != normalized:
+            self.line_edit.setText(normalized)
+        self.line_edit.setModified(False)
         self.path_changed.emit(normalized)
+
+    def select_path(self, path: str) -> None:
+        """Use the same selection flow for a confirmed edit and a file dialog."""
+        self.set_path(path)
+        if selected := self.path():
+            self.path_selected.emit(selected)
+
+    def _finish_edit(self) -> None:
+        if self.line_edit.isModified():
+            self.select_path(self.path())
 
     @Slot()
     def clear(self) -> None:

@@ -46,12 +46,12 @@ class MasterToTargetPage(AsyncPage):
         self._cache_timer = None
         self.target_picker = PathPicker("小表目录", choose_text="选择目录")
         self.output_picker = PathPicker("新输出目录（可选）", choose_text="选择位置")
-        self.output_picker.line_edit.setReadOnly(False)
         self.output_picker.line_edit.setClearButtonEnabled(True)
-        self.output_picker.line_edit.textChanged.connect(self.output_picker.line_edit.setToolTip)
         self.output_picker.line_edit.setPlaceholderText("留空：直接更新原 Master" if self.reverse else "留空：直接更新小表目录中的文件")
         self.master_picker.choose_button.clicked.connect(self.choose_master)
         self.target_picker.choose_button.clicked.connect(self.choose_targets)
+        self.master_picker.path_selected.connect(self._check_master)
+        self.target_picker.path_selected.connect(self._check_targets)
         self.output_picker.choose_button.clicked.connect(self.choose_output)
         for picker in (self.master_picker, self.target_picker, self.output_picker):
             input_layout.addWidget(picker)
@@ -67,6 +67,7 @@ class MasterToTargetPage(AsyncPage):
         self.master_columns = self._column_fields(("B", "C", "D"))
         self.target_columns = self._column_fields(("A", "B", "C"))
         self.master_sheet = QComboBox()
+        self.master_picker.line_edit.textEdited.connect(self.master_sheet.clear)
         self.master_sheet.setEditable(True)
         self.master_sheet.lineEdit().setPlaceholderText("活动工作表")
         self.target_sheet = QLineEdit()
@@ -181,11 +182,13 @@ class MasterToTargetPage(AsyncPage):
             return
         path, _ = QFileDialog.getOpenFileName(self, "选择 Master 总表", "", "Excel 文件 (*.xlsx *.xlsm)")
         if path:
-            self.master_picker.set_path(path)
-            self.master_sheet.clear()
-            self._set_busy(True, "正在检查 Master 并读取工作表…")
-            self.run_in_background(_master_sheets, args=(path,), on_success=self._sheets_loaded,
-                                   on_error=self._selection_failed)
+            self.master_picker.select_path(path)
+
+    def _check_master(self, path: str) -> None:
+        self.master_sheet.clear()
+        self._set_busy(True, "正在检查 Master 并读取工作表…")
+        self.run_in_background(_master_sheets, args=(path,), on_success=self._sheets_loaded,
+                               on_error=self._selection_failed)
 
     def _sheets_loaded(self, check) -> None:
         if check.choices is not None:
@@ -205,12 +208,14 @@ class MasterToTargetPage(AsyncPage):
             return
         path = QFileDialog.getExistingDirectory(self, "选择小表目录", self.target_picker.path())
         if path:
-            self.target_picker.set_path(path)
-            self._set_busy(True, "正在统计小表并抽检只读属性…")
-            self.run_in_background(_target_check, args=(path,),
-                                   kwargs={"master": self.master_picker.path(),
-                                           "output": self.output_picker.path(), "reverse": self.reverse},
-                                   on_success=self._targets_checked, on_error=self._selection_failed)
+            self.target_picker.select_path(path)
+
+    def _check_targets(self, path: str) -> None:
+        self._set_busy(True, "正在统计小表并抽检只读属性…")
+        self.run_in_background(_target_check, args=(path,),
+                               kwargs={"master": self.master_picker.path(),
+                                       "output": self.output_picker.path(), "reverse": self.reverse},
+                               on_success=self._targets_checked, on_error=self._selection_failed)
 
     def _targets_checked(self, check) -> None:
         self._set_busy(False)
