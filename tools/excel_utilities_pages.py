@@ -190,7 +190,8 @@ class ColumnToolsPage(UtilityPage):
 
     def add_options(self):
         self.action = QComboBox()
-        for label, value in (("清空列内容（保留格式）", "clear"), ("插入一列", "insert"), ("删除整列", "delete")):
+        for label, value in (("清空列内容（保留格式）", "clear"), ("插入一列", "insert"),
+                             ("删除整列", "delete"), ("修改表头名称", "rename")):
             self.action.addItem(label, value)
         self.form.addRow("动作", self.action)
         self.column = QLineEdit("C")
@@ -199,13 +200,25 @@ class ColumnToolsPage(UtilityPage):
         self.sheet_options()
         self.inserted_header = QLineEdit("Translation")
         self.form.addRow("插入列的首行标题", self.inserted_header)
+        self.header_row = QSpinBox()
+        self.header_row.setRange(1, 1048576)
+        self.header_row.setMaximumWidth(110)
+        self.form.addRow("表头所在行", self.header_row)
+        self.new_header = QLineEdit()
+        self.new_header.setPlaceholderText("填写新的表头名称")
+        self.form.addRow("新表头名称", self.new_header)
         self.add_column_preview(choices=(ColumnChoice("操作列", self.column),))
         self.action.currentIndexChanged.connect(self._action_changed)
         self._action_changed()
 
     def _action_changed(self):
-        self.header_rows.setEnabled(self.action.currentData() == "clear")
-        self.inserted_header.setEnabled(self.action.currentData() == "insert")
+        action = self.action.currentData()
+        self.header_rows.setEnabled(action == "clear")
+        self.inserted_header.setEnabled(action == "insert")
+        self.form.setRowVisible(self.header_rows, action != "rename")
+        self.form.setRowVisible(self.inserted_header, action != "rename")
+        self.form.setRowVisible(self.header_row, action == "rename")
+        self.form.setRowVisible(self.new_header, action == "rename")
 
     def operation(self):
         from openpyxl.utils.cell import column_index_from_string
@@ -213,9 +226,16 @@ class ColumnToolsPage(UtilityPage):
         column = self.column.text().strip().upper()
         if not column or column_index_from_string(column) > 16384:
             raise ValueError("列必须是 A–XFD 范围内的字母。")
-        return operate_columns, dict(folder_path=self.input_picker.path(), action=self.action.currentData(),
-                                     column=column, sheet=self.sheet.text().strip() or None,
-                                     header_rows=self.header_rows.value(), inserted_header=self.inserted_header.text())
+        action = self.action.currentData()
+        options = dict(folder_path=self.input_picker.path(), action=action,
+                       column=column, sheet=self.sheet.text().strip() or None)
+        if action == "rename":
+            from tools.column_tools.rename import validate_rename
+            validate_rename(self.header_row.value(), self.new_header.text())
+            options.update(header_row=self.header_row.value(), new_header=self.new_header.text())
+        else:
+            options.update(header_rows=self.header_rows.value(), inserted_header=self.inserted_header.text())
+        return operate_columns, options
 
 
 class DeepReplacePage(UtilityPage):

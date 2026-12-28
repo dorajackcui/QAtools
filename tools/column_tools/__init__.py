@@ -1,1 +1,1 @@
-"""Excel-native clear, insert and delete column operations."""
+"""Excel-native column operations and header renaming."""

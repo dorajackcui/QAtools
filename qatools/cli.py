@@ -114,7 +114,7 @@ COMMANDS: tuple[CommandSpec, ...] = (
         legacy_entry="python tools/xbench_report_transformer/transform_xbench_report.py",
     ),
     CommandSpec("content-sync", "Master 与小表双向内容同步", "tools.content_sync.cli", "argv"),
-    CommandSpec("columns", "清空、插入或删除工作簿列", "tools.column_tools.cli", "argv"),
+    CommandSpec("columns", "清空、插入或删除列，修改表头名称", "tools.column_tools.cli", "argv"),
     CommandSpec("compatibility", "用 Microsoft Excel 原格式重存工作簿", "tools.excel_compatibility.cli", "argv"),
     CommandSpec("deep-replace", "按文件名替换整个 Excel 文件", "tools.deep_replace.cli", "argv"),
     CommandSpec("collect-files", "按文件名清单提取 Excel 文件到新目录", "tools.file_collector.cli", "argv"),

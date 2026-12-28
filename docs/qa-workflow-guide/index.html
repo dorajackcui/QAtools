@@ -540,7 +540,7 @@
           <header class="tool-heading">
 
             <h2 id="columns-title">列操作<span class="brand-dot" aria-hidden="true">.</span></h2>
-            <p class="tool-intro">批量清空、插入或删除 Excel 列。</p>
+            <p class="tool-intro">批量修改表头名称，也可清空、插入或删除 Excel 列。</p>
           </header>
           <h3>操作步骤</h3>
           <ol class="steps">
@@ -573,14 +573,19 @@
                   <td>包含表头在内整列删除，后面的列左移。</td>
                   <td>表头行数不影响删除。</td>
                 </tr>
+                <tr>
+                  <td>修改表头名称</td>
+                  <td>按列字母和行号修改一个单元格，保留格式和列内其他数据。</td>
+                  <td>【表头所在行】默认 1。填写【新表头名称】，例如将 C1 改为“法语译文”。</td>
+                </tr>
               </tbody>
             </table>
           </div>
           <details class="screenshot-detail">
             <summary>查看界面截图</summary>
             <figure class="shot">
-              <img src="assets/columns.png" alt="列操作：动作选择、列字母、工作表和相关表头选项。" loading="lazy" width="1260" height="820">
-              <figcaption>列操作：动作选择、列字母、工作表和相关表头选项。</figcaption>
+              <img src="assets/columns.png" alt="列操作中选择修改表头名称，列字母为 C，表头所在行为 1，新表头名称为法语译文。" loading="lazy" width="1260" height="820">
+              <figcaption>此设置会把各文件活动工作表的 C1 改为“法语译文”。</figcaption>
             </figure>
           </details>
           <p>支持 .xlsx、.xlsm、.xls，保留目录结构。指定工作表不存在、保护阻止编辑或保存失败时，该文件会显示失败，其他文件继续。</p>

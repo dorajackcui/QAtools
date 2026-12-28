@@ -16,7 +16,7 @@
 | 查询未完成工作 | [待办](backlog.md) |
 | GUI 表头别名、布局与状态 | [GUI 约定](gui-conventions.md) |
 | 使用 Master ↔ 小表同步 | [内容同步](../tools/content_sync/README.md) |
-| 清空、插入或删除 Excel 列 | [列操作](../tools/column_tools/README.md) |
+| 修改表头名称，清空、插入或删除 Excel 列 | [列操作](../tools/column_tools/README.md) |
 | 用 Excel 重新保存工作簿 | [兼容性重存](../tools/excel_compatibility/README.md) |
 | 按文件名替换整个工作簿 | [同名文件替换](../tools/deep_replace/README.md) |
 | 按文件名清单收集工作簿 | [文件提取](../tools/file_collector/README.md) |

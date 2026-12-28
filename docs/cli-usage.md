@@ -49,7 +49,7 @@ qatools tag-check --help
 | `qatools merge-sheets` | 合并目录内所有 Excel 文件的活动工作表 |
 | `qatools xbench` | Xbench QA Report 转换 |
 | `qatools content-sync` | Master 与小表双向内容同步 |
-| `qatools columns` | 清空、插入或删除工作簿列 |
+| `qatools columns` | 清空、插入或删除列，修改表头名称 |
 | `qatools compatibility` | 用桌面 Excel 原格式重存工作簿 |
 | `qatools deep-replace` | 按文件名替换整个 Excel 文件 |
 | `qatools collect-files` | 按文件名清单提取 Excel 到新目录 |
@@ -413,12 +413,16 @@ qatools content-sync target-to-master --help
 qatools columns clear excel_files --column C --header-rows 1
 qatools columns insert excel_files --column D --inserted-header Translation -o inserted_files
 qatools columns delete excel_files --column E
+qatools columns rename excel_files --column C --new-header "法语译文" -o renamed_files
+qatools columns rename excel_files --sheet Data --column D --header-row 2 --new-header "Target"
 qatools compatibility excel_files -o resaved_files
 ```
 
-`columns clear|insert|delete` 均需目录位置参数，`--column` 默认 `C`，`--sheet` 默认活动表。
+`columns clear|insert|delete|rename` 均需目录位置参数，`--column` 默认 `C`，`--sheet` 默认活动表。
 `clear` 独有 `--header-rows`（默认 `1`）；`insert` 独有 `--inserted-header`（默认 `Translation`），
 保留标题原文，包括首尾空白及公式形状的文字。`delete` 删除整列。
+`rename` 必填 `--new-header`，可用 `--header-row` 指定表头所在行（从 1 开始，默认第 1 行）。
+省略 `-o` 时直接修改原文件。
 `compatibility` 只接收目录及共同输出/日志选项，重存所有支持的工作簿。
 规则见[列操作](../tools/column_tools/README.md)、[重存](../tools/excel_compatibility/README.md)。
 

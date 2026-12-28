@@ -92,6 +92,37 @@ class UtilitiesGuiTests(unittest.TestCase):
         self.assertEqual(kwargs["action"], "insert")
         self.assertFalse(page.content.isEnabled())
 
+    def test_rename_header_fields_are_independent_and_require_a_name(self):
+        page = self.page(ColumnToolsPage)
+        page.input_picker.set_path("inputs")
+        page.run_in_background = Mock()
+        self.assertTrue(page.new_header.isHidden())
+        page.header_rows.setValue(0)
+        page.action.setCurrentIndex(page.action.findData("rename"))
+        self.assertTrue(page.header_rows.isHidden())
+        self.assertTrue(page.inserted_header.isHidden())
+        self.assertFalse(page.new_header.isHidden())
+        self.assertEqual(page.header_row.value(), 1)
+        page.new_header.setText("   ")
+        with patch("tools.excel_utilities_pages.show_error") as error:
+            page.run_operation()
+        error.assert_called_once()
+        page.run_in_background.assert_not_called()
+        page.new_header.setText(" 译文 ")
+        page.header_row.setValue(2)
+        page.column.setText("aa")
+        page.sheet.setText("Data")
+        page.action.setCurrentIndex(page.action.findData("insert"))
+        self.assertTrue(page.new_header.isHidden())
+        self.assertEqual(page.inserted_header.text(), "Translation")
+        page.action.setCurrentIndex(page.action.findData("rename"))
+        page.run_operation()
+        kwargs = page.run_in_background.call_args.kwargs["kwargs"]
+        self.assertEqual((kwargs["action"], kwargs["column"], kwargs["sheet"]), ("rename", "AA", "Data"))
+        self.assertEqual((kwargs["header_row"], kwargs["new_header"]), (2, " 译文 "))
+        self.assertNotIn("inserted_header", kwargs)
+        self.assertNotIn("header_rows", kwargs)
+
     def test_deep_replace_defaults_to_inplace_and_requires_source(self):
         page = self.page(DeepReplacePage)
         self.assertEqual(page.output_picker.path(), "")

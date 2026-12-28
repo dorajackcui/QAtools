@@ -470,6 +470,62 @@ class ExcelComTests(UtilityFixtures):
         edit_copy(application, source, self.root / "header.xlsx", action="clear", column=3)
         sheet.Range.assert_not_called()
 
+    def test_rename_changes_one_header_and_restores_the_number_format(self):
+        source = self.targets / "a.xlsx"
+        source.write_bytes(b"original")
+        application = Mock()
+        book = application.Workbooks.Open.return_value
+        book.ReadOnly = False
+        sheet = book.Worksheets.return_value
+        sheet.Columns.Count, sheet.Rows.Count = 16384, 1048576
+        cell = sheet.Cells.return_value
+        cell.NumberFormat, cell.MergeCells, cell.HasFormula = "0.00", False, False
+        with patch("tools.excel_compatibility.processor.excel_session") as session:
+            session.return_value.__enter__.return_value = application
+            logs = []
+            result = operate_columns(self.targets, column="aa", action="rename", sheet="Data",
+                                     header_row=2, new_header=" 新译文 ", output_dir=self.root / "out",
+                                     log_callback=logs.append)
+        self.assertEqual(result.succeeded_files, 1, result.results)
+        self.assertTrue(any("修改表头名称" in line for line in logs))
+        book.Worksheets.assert_called_once_with("Data")
+        sheet.Cells.assert_called_once_with(2, 27)
+        sheet.Columns.assert_not_called()
+        self.assertEqual(cell.Value2, " 新译文 ")
+        self.assertEqual(cell.NumberFormat, "0.00")
+        book.Save.assert_called_once()
+        self.assertEqual(source.read_bytes(), b"original")
+
+    def test_invalid_rename_fails_before_excel_or_output_creation(self):
+        (self.targets / "a.xlsx").write_bytes(b"original")
+        output = self.root / "out"
+        with patch("tools.excel_compatibility.processor.excel_session") as session:
+            for options in ({}, {"new_header": "  "}, {"new_header": "a" * 32768},
+                            {"new_header": "Title", "header_row": 0},
+                            {"new_header": "Title", "header_row": 1048577}):
+                with self.subTest(options=list(options)), self.assertRaisesRegex(ValueError, "表头"):
+                    operate_columns(self.targets, column="C", action="rename", output_dir=output, **options)
+            session.assert_not_called()
+        self.assertFalse(output.exists())
+
+    def test_rename_rejects_merged_non_anchor_and_legacy_row_overflow_without_saving(self):
+        source = self.targets / "a.xls"
+        source.write_bytes(b"original")
+        application = Mock()
+        book = application.Workbooks.Open.return_value
+        book.ReadOnly = False
+        sheet = book.ActiveSheet
+        sheet.Columns.Count, sheet.Rows.Count = 256, 65536
+        cell = sheet.Cells.return_value
+        cell.MergeCells, cell.Address = True, "$C$1"
+        cell.MergeArea.Cells.return_value.Address = "$B$1"
+        for row, message in ((1, "左上角"), (65537, "行范围")):
+            with self.subTest(row=row), self.assertRaisesRegex(ValueError, message):
+                edit_copy(application, source, source, action="rename", column=3, header_row=row, new_header="Title")
+        book.Save.assert_not_called()
+        self.assertEqual(book.Close.call_count, 2)
+        self.assertEqual(source.read_bytes(), b"original")
+
     def test_batch_continues_after_failed_workbook(self):
         for name in ("a.xlsx", "b.xlsm", "unsupported.xlsb"):
             (self.targets / name).write_bytes(b"data")
@@ -488,6 +544,31 @@ class ExcelComTests(UtilityFixtures):
 
 @unittest.skipUnless(os.environ.get("QATOOLS_TEST_EXCEL_COM") == "1", "opt-in real Microsoft Excel smoke test")
 class RealExcelTests(UtilityFixtures):
+    def test_rename_preserves_styles_formulas_other_sheets_and_literal_names(self):
+        source = self.targets / "sub" / "a.xlsx"
+        workbook(source, [["id", "s", "t"], [1, "你好", "old", "=A2+1"], [2, "再见", "translated"]])
+        original = source.read_bytes()
+        output = self.root / "renamed"
+        result = operate_columns(self.targets, column="C", action="rename", sheet="Data",
+                                 header_row=2, new_header="=A1", output_dir=output)
+        self.assertEqual(result.failed_files, 0, result.results)
+        self.assertEqual(source.read_bytes(), original)
+        book = load_workbook(output / "sub" / "a.xlsx")
+        try:
+            sheet = book["Data"]
+            self.assertEqual(sheet["C2"].value, "=A1")
+            self.assertEqual(sheet["C2"].data_type, "s")
+            self.assertEqual(sheet["C2"].number_format, "General")
+            self.assertEqual(sheet["C2"].fill.fgColor.rgb[-6:], "FFFF00")
+            self.assertEqual([sheet[key].value for key in ("C1", "B2", "C3", "D2")],
+                             ["t", "你好", "translated", "=A2+1"])
+            self.assertEqual(book["Unchanged"]["A1"].value, "retained")
+        finally:
+            book.close()
+        result = operate_columns(self.targets, column="C", action="rename", new_header="001")
+        self.assertEqual(result.failed_files, 0, result.results)
+        self.assertEqual(values(source, ["C1", "C2"]), ["001", "old"])
+
     def test_default_native_actions_update_original_workbook(self):
         source = self.targets / "a.xlsx"
         for action in ("clear", "insert", "delete", "resave"):
@@ -502,7 +583,7 @@ class RealExcelTests(UtilityFixtures):
             self.assertEqual(values(source, ["C2", "D2"]),
                              [None, "old"] if action == "insert" else ["old", None] if action == "resave" else [None, None])
 
-    def test_legacy_and_macro_enabled_formats_and_literal_insert_header(self):
+    def test_legacy_and_macro_enabled_formats_and_literal_headers(self):
         source = self.root / "fixture.xlsx"
         workbook(source, [["id", "source", "translation"], [1, "你好", "old"]])
         with excel_session() as excel:
@@ -522,6 +603,14 @@ class RealExcelTests(UtilityFixtures):
                     self.assertEqual(book.ActiveSheet.Cells(1, 3).Value, "=literal")
                     self.assertFalse(book.ActiveSheet.Cells(1, 3).HasFormula)
                     self.assertEqual(book.ActiveSheet.Cells(2, 4).Value, "old")
+                finally:
+                    book.Close(SaveChanges=False)
+                    book = None
+                edit_copy(excel, destination, destination, action="rename", column=3, new_header="'译文")
+                book = excel.Workbooks.Open(str(destination), UpdateLinks=0, ReadOnly=True)
+                try:
+                    self.assertEqual(book.ActiveSheet.Cells(1, 3).Value2, "'译文")
+                    self.assertEqual(book.ActiveSheet.Cells(2, 4).Value2, "old")
                 finally:
                     book.Close(SaveChanges=False)
                     book = None

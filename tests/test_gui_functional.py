@@ -356,9 +356,11 @@ class GuiFunctionalTests(unittest.TestCase):
         original = source.read_bytes()
         page = self.window.tool_frames["column_tools"]
         page.input_picker.set_path(str(source.parent))
-        for index, action in enumerate(("clear", "insert", "delete")):
+        for index, action in enumerate(("clear", "insert", "delete", "rename")):
             with self.subTest(action=action):
                 page.action.setCurrentIndex(index)
+                if action == "rename":
+                    page.new_header.setText("法语译文")
                 page.output_picker.set_path(str(self.root / action))
                 self.run_button(page, page.run_button)
                 rows = self.read(self.root / action / "a.xlsx")
@@ -367,6 +369,8 @@ class GuiFunctionalTests(unittest.TestCase):
                 elif action == "insert":
                     self.assertEqual(rows[0][2], "Translation")
                     self.assertEqual(rows[1][3], "Bonjour")
+                elif action == "rename":
+                    self.assertEqual(rows, [("key", "source", "法语译文"), ("a", "Hello", "Bonjour")])
                 else:
                     self.assertEqual(rows[1], ("a", "Hello"))
         page = self.window.tool_frames["compatibility"]

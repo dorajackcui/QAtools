@@ -46,6 +46,7 @@ python scripts/capture_gui_guide.py
 python scripts/check_docs.py
 ```
 
+只更新列操作的修改表头界面截图可运行 `python scripts/capture_gui_guide.py --tool column_tools`。
 只更新文件分组的文件夹、合并表两种界面截图可运行 `python scripts/capture_gui_guide.py --tool file_grouping`。
 只更新未翻译统计界面截图可运行 `python scripts/capture_gui_guide.py --tool untranslated_stats`。
 

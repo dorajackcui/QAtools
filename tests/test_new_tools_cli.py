@@ -146,6 +146,11 @@ class NewToolsCliTests(unittest.TestCase):
             (["columns", "insert", "input", "--inserted-header", "=literal"],
              "tools.column_tools.processor.operate_columns", {"action": "insert", "column": "C", "inserted_header": "=literal"}),
             (["columns", "delete", "input"], "tools.column_tools.processor.operate_columns", {"action": "delete", "column": "C"}),
+            (["columns", "rename", "input", "--new-header", "新译文"],
+             "tools.column_tools.processor.operate_columns", {"action": "rename", "column": "C", "header_row": 1, "new_header": "新译文"}),
+            (["columns", "rename", "input", "--column", "aa", "--sheet", "Data", "--header-row", "2",
+              "--new-header", "=literal", "-o", "out"], "tools.column_tools.processor.operate_columns",
+             {"action": "rename", "column": "AA", "header_row": 2, "new_header": "=literal", "sheet": "Data", "output_dir": "out"}),
             (["compatibility", "input", "-o", "output"], "tools.excel_compatibility.processor.resave_workbooks", {"output_dir": "output"}),
         ]
         for arguments, name, expected in cases:
@@ -183,6 +188,9 @@ class NewToolsCliTests(unittest.TestCase):
         cases = [("content-sync",), ("columns", "clear"), ("compatibility",),
                  ("deep-replace", "source"), ("untranslated-stats",),
                  ("columns", "clear", "input", "--column", "XFE"),
+                 ("columns", "rename", "input"),
+                 ("columns", "rename", "input", "--new-header", "  "),
+                 ("columns", "rename", "input", "--new-header", "Target", "--header-row", "0"),
                  ("content-sync", "target-to-master", "m", "s", "--column-count", "0"),
                  ("untranslated-stats", "input", "--header-rows", "-1")]
         with patch("builtins.input", side_effect=AssertionError("interactive prompt")):
@@ -201,7 +209,7 @@ class Blocker(importlib.abc.MetaPathFinder):
 sys.meta_path.insert(0, Blocker())
 from qatools.cli import main
 commands = [['content-sync'], ['content-sync', 'master-to-target'], ['content-sync', 'target-to-master'],
-            ['columns'], ['columns', 'clear'], ['columns', 'insert'], ['columns', 'delete'],
+            ['columns'], ['columns', 'clear'], ['columns', 'insert'], ['columns', 'delete'], ['columns', 'rename'],
             ['compatibility'], ['deep-replace'], ['collect-files'], ['untranslated-stats']]
 for command in commands:
     assert main(command + ['--help']) == 0

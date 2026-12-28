@@ -48,6 +48,10 @@ def main(tool=None):
         window.show()
 
         def capture(widget, name):
+            if name == "columns.png":
+                columns = window.tool_frames["column_tools"]
+                columns.action.setCurrentIndex(columns.action.findData("rename"))
+                columns.new_header.setText("法语译文")
             app.processEvents()
             widget.layout().activate()
             app.processEvents()
@@ -55,8 +59,8 @@ def main(tool=None):
                 raise RuntimeError(f"Could not save {name}")
             print(name)
 
-        if tool in {"file_grouping", "untranslated_stats"}:
-            capture(window, tool.replace("_", "-") + ".png")
+        if tool in {"column_tools", "file_grouping", "untranslated_stats"}:
+            capture(window, "columns.png" if tool == "column_tools" else tool.replace("_", "-") + ".png")
             if tool == "file_grouping":
                 window.tool_frames["file_grouping"].input_kind.setCurrentIndex(1)
                 capture(window, "file-grouping-merged.png")
@@ -148,5 +152,5 @@ def main(tool=None):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--tool", choices=("file_grouping", "untranslated_stats"), help="仅更新指定页面的截图")
+    parser.add_argument("--tool", choices=("column_tools", "file_grouping", "untranslated_stats"), help="仅更新指定页面的截图")
     main(parser.parse_args().tool)

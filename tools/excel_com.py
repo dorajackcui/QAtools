@@ -9,6 +9,8 @@ import shutil
 import sys
 import tempfile
 
+from tools.column_tools.rename import rename_header
+
 
 def _load_com():
     if sys.platform != "win32":
@@ -56,7 +58,7 @@ def excel_session():
 
 def edit_copy(application, source: Path, destination: Path, *, action: str = "resave",
               column: int = 1, sheet: str | None = None, header_rows: int = 1,
-              inserted_header: str = "Translation") -> None:
+              inserted_header: str = "Translation", header_row: int = 1, new_header: str = "") -> None:
     """Excel saves a temporary copy; an error leaves source/destination untouched."""
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".qatools-excel-", dir=destination.parent) as temporary:
@@ -88,6 +90,8 @@ def edit_copy(application, source: Path, destination: Path, *, action: str = "re
                     header.Value = inserted_header
                 elif action == "delete":
                     worksheet.Columns(column).Delete()
+                elif action == "rename":
+                    rename_header(worksheet, column, header_row, new_header)
                 else:
                     raise ValueError(f"未知列操作: {action}")
             workbook.Save()
