@@ -4,8 +4,8 @@
 `assets/` 保存实际 Qt 页面截图。保留这四部分即可独立阅读，不依赖网络或仓库其他目录；
 禁用 JavaScript 后，导航锚点、正文和可展开截图仍然可用。
 
-现覆盖软件的 13 项工具与设置页。侧栏与 `toolshub_gui.py` 的
-`TOOL_GROUPS`、`SETTINGS_ITEM` 保持相同分组、名称和顺序；每项导航只对应一个
+现覆盖软件的 13 项工具与设置页。指南侧栏列出所有工具，与 `tools/sidebar.py` 的
+`TOOL_GROUPS`、`SETTINGS_ITEM` 保持相同分组、名称和顺序。每项导航只对应一个
 带 `data-tool` 的正文区块。一键质量检查的小节目录放在正文内，日志与常见问题作为公共补充。
 
 维护前先读取对应工具 README（入口见[仓库地图](../repository-map.md)）和
@@ -30,7 +30,7 @@
 - 截图默认折叠；可选配置、边界情况和排错细节按需展开。不要把必读操作限制藏在截图说明里。
 - 一键质量检查先呈现「开始检查 → 查看报告 → 应用修订」，输入、检查项目与专项设置作为后续参考。
 - 对比选项使用浅灰双栏；一般说明使用留白与细分隔线，避免每段文字都套卡片。
-- 本轮沿用 22 张截图，仅整理文案、阅读顺序和网页排版。
+- 工具截图使用【全部显示】，设置截图展示应用默认的导航栏。
 
 ## 本地预览
 
@@ -46,12 +46,13 @@ python scripts/capture_gui_guide.py
 python scripts/check_docs.py
 ```
 
+只更新设置中的表头别名和导航栏截图可运行 `python scripts/capture_gui_guide.py --tool settings`。
 只更新列操作的修改表头界面截图可运行 `python scripts/capture_gui_guide.py --tool column_tools`。
 只更新文件分组的文件夹、合并表两种界面截图可运行 `python scripts/capture_gui_guide.py --tool file_grouping`。
 只更新未翻译统计界面截图可运行 `python scripts/capture_gui_guide.py --tool untranslated_stats`。
 
 [截图脚本](../../scripts/capture_gui_guide.py)直接构造当前 Qt 页面，通过离屏渲染生成截图，
-隔离表头别名、QA 记住选项和 TB 项目配置，不读取或保存用户配置。
+隔离导航栏、表头别名、QA 记住选项和 TB 项目配置，不读取或保存用户配置。
 日志截图来自临时样本的实际同步，省略开头两条含临时路径的记录；不带入用户文件。
 小表目录提醒也由临时样本触发，分别展示正常计数和只读提示；只读属性在拍摄后恢复。
 离屏环境缺少自动字体发现时仅加载本机中文字体，不把字体文件提交到仓库。

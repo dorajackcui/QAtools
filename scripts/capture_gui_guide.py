@@ -22,6 +22,7 @@ def main(tool=None):
     from toolshub_gui import ToolshubApp
     from tools.header_aliases import HeaderAliasStore
     from tools.qt_gui_common import configure_qt_application
+    from tools.sidebar import TOOLS, SidebarPreferences
     from tools.content_sync.master_to_target import sync_master_to_targets
     from tools.content_sync.preflight import inspect_targets
 
@@ -34,16 +35,20 @@ def main(tool=None):
         fonts = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"
         for name in ("msyh.ttc", "msyhbd.ttc", "seguisym.ttf"):
             QFontDatabase.addApplicationFont(str(fonts / name))
-        app.setFont(QFont("Microsoft YaHei UI"))
+        app.setFont(QFont(["Microsoft YaHei UI", "Segoe UI Symbol"]))
     if not QFontDatabase.families():
         raise RuntimeError("截图环境缺少字体，请在有中文字体的 Windows 环境运行。")
     configure_qt_application(app)
     with tempfile.TemporaryDirectory(prefix="qatools-guide-") as directory:
         temporary = Path(directory)
+        sidebar = SidebarPreferences(temporary / "sidebar.json")
+        if tool != "settings":
+            sidebar.save(frozenset(item.key for item in TOOLS))
         with patch("tools.tb_projects.default_tb_projects_path", return_value=temporary / "tb.json"), \
              patch("tools.workflow.gui_options.default_header_aliases_path", return_value=temporary / "aliases.json"):
             window = ToolshubApp(show_window=False, initial_tool=tool or "workflow",
-                                  header_alias_store=HeaderAliasStore(temporary / "aliases.json"))
+                                  header_alias_store=HeaderAliasStore(temporary / "aliases.json"),
+                                  sidebar_preferences=sidebar)
         window.resize(1260, 820)
         window.show()
 
@@ -59,6 +64,19 @@ def main(tool=None):
                 raise RuntimeError(f"Could not save {name}")
             print(name)
 
+        def capture_settings():
+            window.select_tool("settings")
+            settings = window.tool_frames["settings"]
+            settings.sidebar_tab.reset_button.click()
+            capture(window, "header-aliases.png")
+            settings.tabs.setCurrentWidget(settings.sidebar_tab)
+            capture(window, "sidebar.png")
+
+        if tool == "settings":
+            capture_settings()
+            window.close()
+            app.processEvents()
+            return
         if tool in {"column_tools", "file_grouping", "untranslated_stats"}:
             capture(window, "columns.png" if tool == "column_tools" else tool.replace("_", "-") + ".png")
             if tool == "file_grouping":
@@ -82,7 +100,7 @@ def main(tool=None):
                           ("file_grouping", "file-grouping"),
                           ("excel_batcher", "batch-split"), ("excel_merger", "merge-sheets"),
                           ("french_nbsp", "french-nbsp"), ("xbench_report", "xbench"),
-                          ("untranslated_stats", "untranslated-stats"), ("settings", "header-aliases")):
+                          ("untranslated_stats", "untranslated-stats")):
             window.select_tool(key)
             capture(window, name + ".png")
             if key == "file_grouping":
@@ -146,11 +164,12 @@ def main(tool=None):
             capture_check("sync-directory-readonly.png")
         finally:
             sample.chmod(stat.S_IREAD | stat.S_IWRITE)
+        capture_settings()
         window.close()
         app.processEvents()
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--tool", choices=("column_tools", "file_grouping", "untranslated_stats"), help="仅更新指定页面的截图")
+    parser.add_argument("--tool", choices=("column_tools", "file_grouping", "untranslated_stats", "settings"), help="仅更新指定页面的截图")
     main(parser.parse_args().tool)

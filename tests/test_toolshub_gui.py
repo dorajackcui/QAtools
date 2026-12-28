@@ -52,6 +52,7 @@ from tools.qt_pages import (  # noqa: E402
     WorkflowPage,
 )
 from tools.tb_projects import TbProject  # noqa: E402
+from tools.sidebar import DEFAULT_VISIBLE, SidebarPreferences  # noqa: E402
 
 
 class ToolshubLayoutTests(unittest.TestCase):
@@ -64,6 +65,10 @@ class ToolshubLayoutTests(unittest.TestCase):
         config_dir = tempfile.TemporaryDirectory()
         self.addCleanup(config_dir.cleanup)
         self.config_dir = Path(config_dir.name)
+        self.enterContext(patch(
+            "tools.sidebar.default_header_aliases_path",
+            return_value=self.config_dir / "header_aliases.json",
+        ))
         self.enterContext(patch(
             "tools.workflow.gui_options.default_header_aliases_path",
             return_value=self.config_dir / "header_aliases.json",
@@ -138,6 +143,109 @@ class ToolshubLayoutTests(unittest.TestCase):
             grouped_tools["翻译辅助"],
             ["法语 NBSP 恢复", "未翻译统计", "Xbench QA 转换"],
         )
+
+    def test_sidebar_defaults_live_changes_persistence_and_reset(self) -> None:
+        window = self.make_app()
+        self.addCleanup(window.close)
+        window.show()
+        window.nav_buttons["settings"].click()
+        settings = window.current_tool_frame
+        tab = settings.sidebar_tab
+        settings.tabs.setCurrentWidget(tab)
+        self.qt_app.processEvents()
+        hidden = {"phraseloom", "french_nbsp", "xbench_report"}
+        self.assertEqual({key for key, button in window.nav_buttons.items() if not button.isVisible()}, hidden)
+        self.assertEqual(set(tab.checkboxes), set(window.tools_by_key) - {"settings"})
+        self.assertEqual({key for key, check in tab.checkboxes.items() if not check.isChecked()}, hidden)
+        self.assertFalse(window.sidebar_preferences.path.exists())
+        settings.source_aliases.setPlainText("尚未保存")
+        with patch.object(window.tool_frames["workflow"], "detect_main_columns") as detect:
+            tab.checkboxes["phraseloom"].click()
+            tab.checkboxes["workflow"].click()
+            detect.assert_not_called()
+        self.assertTrue(window.nav_buttons["phraseloom"].isVisible())
+        self.assertFalse(window.nav_buttons["workflow"].isVisible())
+        self.assertEqual(set(window.tool_frames), {"workflow", "settings"})
+        self.assertEqual(settings.source_aliases.toPlainText(), "尚未保存")
+        window.close()
+
+        reopened = self.make_app()
+        self.addCleanup(reopened.close)
+        self.assertEqual(reopened.current_tool_key, "phraseloom")
+        self.assertEqual(set(reopened.tool_frames), {"phraseloom"})
+        previous = reopened.current_tool_frame
+        reopened.select_tool("settings")
+        tab = reopened.current_tool_frame.sidebar_tab
+        self.assertFalse(tab.checkboxes["workflow"].isChecked())
+        self.assertTrue(tab.checkboxes["phraseloom"].isChecked())
+        tab.show_all_button.click()
+        self.assertTrue(all(not button.isHidden() for button in reopened.nav_buttons.values()))
+        self.assertTrue(all(check.isChecked() for check in tab.checkboxes.values()))
+        tab.reset_button.click()
+        self.assertEqual(SidebarPreferences().visible, DEFAULT_VISIBLE)
+        self.assertEqual({key for key, button in reopened.nav_buttons.items() if button.isHidden()}, hidden)
+        reopened.open_tool("phraseloom")
+        self.assertIs(reopened.current_tool_frame, previous)
+        self.assertTrue(reopened.nav_buttons["phraseloom"].isHidden())
+
+    def test_empty_sidebar_groups_and_recovery_from_settings(self) -> None:
+        window = self.make_app()
+        self.addCleanup(window.close)
+        window.show()
+        window.select_tool("settings")
+        tab = window.current_tool_frame.sidebar_tab
+        for key in ("workflow", "content_sync"):
+            tab.checkboxes[key].click()
+        self.qt_app.processEvents()
+        labels = window.sidebar.findChildren(QLabel)
+        dividers = window.sidebar.findChildren(QFrame, "navSectionDivider")
+        self.assertEqual([label.text() for label in labels if label.property("role") == "navSection"
+                          and label.isVisible()], ["文件与表格", "翻译辅助"])
+        self.assertEqual(sum(divider.isVisible() for divider in dividers), 1)
+        for check in tab.checkboxes.values():
+            if check.isChecked():
+                check.click()
+        self.assertFalse(any(divider.isVisible() for divider in dividers))
+        self.assertTrue(window.nav_buttons["settings"].isVisible())
+        self.assertFalse(SidebarPreferences().visible)
+        window.close()
+
+        reopened = self.make_app()
+        self.addCleanup(reopened.close)
+        self.assertEqual(set(reopened.tool_frames), {"settings"})
+        settings = reopened.current_tool_frame
+        self.assertIs(settings.tabs.currentWidget(), settings.sidebar_tab)
+        settings.sidebar_tab.checkboxes["column_tools"].click()
+        reopened.nav_buttons["column_tools"].click()
+        self.assertEqual(reopened.current_tool_key, "column_tools")
+        direct = ToolshubApp(show_window=False, initial_tool="workflow")
+        self.addCleanup(direct.close)
+        self.assertEqual(direct.current_tool_key, "workflow")
+        self.assertTrue(direct.nav_buttons["workflow"].isHidden())
+        self.assertEqual(SidebarPreferences().visible, {"column_tools"})
+
+    def test_sidebar_bad_config_defaults_and_save_failure_rolls_back(self) -> None:
+        path = self.config_dir / "sidebar.json"
+        path.write_text("{", encoding="utf-8")
+        window = self.make_app()
+        self.addCleanup(window.close)
+        self.assertEqual(window.sidebar_preferences.visible, DEFAULT_VISIBLE)
+        window.select_tool("settings")
+        tab = window.current_tool_frame.sidebar_tab
+        self.assertIn("无法读取", tab.status.text())
+        tab.reset_button.click()
+        self.assertFalse(SidebarPreferences().load_warning)
+        with patch.object(Path, "replace", side_effect=PermissionError("无法写入")), \
+                patch("tools.qt_settings_page.show_error") as error:
+            tab.checkboxes["phraseloom"].click()
+        error.assert_called_once()
+        self.assertFalse(tab.checkboxes["phraseloom"].isChecked())
+        self.assertTrue(window.nav_buttons["phraseloom"].isHidden())
+        self.assertEqual(SidebarPreferences().visible, DEFAULT_VISIBLE)
+        path.write_text(json.dumps({"version": 1, "visible": {
+            "removed": True, "phraseloom": True, "workflow": False, "xbench_report": "false",
+        }}), encoding="utf-8")
+        self.assertEqual(SidebarPreferences().visible, DEFAULT_VISIBLE - {"workflow"} | {"phraseloom"})
 
     def test_qt_pages_are_created_on_first_access_and_kept_in_stack(self) -> None:
         window = self.make_app()
@@ -278,7 +386,7 @@ class ToolshubLayoutTests(unittest.TestCase):
             self.assertEqual(settings_button.objectName(), "settingsNavButton")
             self.assertGreater(
                 settings_button.y(),
-                window.nav_buttons["xbench_report"].y(),
+                window.nav_buttons["untranslated_stats"].y(),
             )
 
             settings_button.click()

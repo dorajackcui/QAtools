@@ -56,7 +56,7 @@ class GuiStartupTests(unittest.TestCase):
             return QWidget()
 
         with patch.dict("toolshub_gui.PAGE_FACTORIES", {"workflow": factory}):
-            window = ToolshubApp(show_window=True)
+            window = ToolshubApp(show_window=True, initial_tool="workflow")
         try:
             self.assertEqual(len(observed), 1)
             self.assertEqual(window.current_tool_key, "workflow")
@@ -105,7 +105,7 @@ class GuiStartupTests(unittest.TestCase):
         with patch.dict("toolshub_gui.PAGE_FACTORIES", {
             "workflow": factory("workflow"), "phraseloom": factory("phraseloom"),
         }):
-            window = ToolshubApp(show_window=False)
+            window = ToolshubApp(show_window=False, initial_tool="workflow")
             try:
                 original = window.tool_frames["workflow"]
                 window.select_tool("phraseloom")

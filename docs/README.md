@@ -14,7 +14,7 @@
 | 修改代码或文档 | [AGENTS.md](../AGENTS.md)、[仓库地图](repository-map.md) |
 | 扩展工具、查看大文件评估 | [仓库地图](repository-map.md#扩展一个工具) |
 | 查询未完成工作 | [待办](backlog.md) |
-| GUI 表头别名、布局与状态 | [GUI 约定](gui-conventions.md) |
+| 自定义左侧导航栏、表头别名与页面状态 | [导航栏设置](qa-workflow-guide/index.html#sidebar-settings) · [GUI 约定](gui-conventions.md) |
 | 使用 Master ↔ 小表同步 | [内容同步](../tools/content_sync/README.md) |
 | 修改表头名称，清空、插入或删除 Excel 列 | [列操作](../tools/column_tools/README.md) |
 | 用 Excel 重新保存工作簿 | [兼容性重存](../tools/excel_compatibility/README.md) |

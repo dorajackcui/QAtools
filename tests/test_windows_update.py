@@ -182,9 +182,10 @@ class WindowsUpdateGuiTests(unittest.TestCase):
             self.window.enable_windows_updates(self.updater, schedule=False)
         settings = self.window.tool_frames["settings"]
         tabs = settings.findChild(QTabWidget)
-        self.assertEqual([tabs.tabText(index) for index in range(tabs.count())], ["表头别名", "更新"])
+        self.assertEqual([tabs.tabText(index) for index in range(tabs.count())], ["表头别名", "导航栏", "更新"])
         self.assertTrue(tabs.widget(0).isAncestorOf(settings.save_button))
-        tab = tabs.widget(1)
+        self.assertIs(tabs.widget(1), settings.sidebar_tab)
+        tab = tabs.widget(2)
         tabs.setCurrentWidget(tab)
         release_response = BytesIO(json.dumps(RELEASE).encode())
         with patch("qatools.windows_update._open_github", side_effect=[release_response, BytesIO(INSTALLER)]) as open_github:
@@ -210,7 +211,9 @@ class WindowsUpdateGuiTests(unittest.TestCase):
         with patch("tools.qt_update.QSettings", return_value=self.settings):
             self.window.enable_windows_updates(self.updater, schedule=False)
         self.window.select_tool("settings")
-        tab = self.window.tool_frames["settings"].findChild(QTabWidget).widget(1)
+        from tools.qt_update import UpdateTab
+
+        tab = self.window.tool_frames["settings"].findChild(UpdateTab)
         tab.auto_download.setChecked(False)
         with patch("qatools.windows_update._open_github", return_value=BytesIO(json.dumps(RELEASE).encode())) as open_github:
             tab.check_button.click()

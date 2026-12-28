@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import argparse
 import ctypes
-from dataclasses import dataclass
 from html import escape
 import os
 from pathlib import Path
@@ -42,6 +41,7 @@ from tools.qt_gui_common import (
     show_warning,
 )
 from tools.qt_pages import PAGE_FACTORIES
+from tools.sidebar import SETTINGS_ITEM, TOOL_GROUPS, TOOLS, SidebarPreferences
 from tools.workflow.file_receiver import (
     FRENCH_NBSP_RESTORE_ACTION,
     QA_WORKFLOW_ACTION,
@@ -82,51 +82,6 @@ QA_CHECK_WIDGETS = {
 }
 
 
-@dataclass(frozen=True)
-class ToolItem:
-    key: str
-    title: str
-
-
-@dataclass(frozen=True)
-class ToolGroup:
-    title: str
-    tools: tuple[ToolItem, ...]
-
-
-TOOL_GROUPS = (
-    ToolGroup(
-        title="常用流程",
-        tools=(
-            ToolItem(key="workflow", title="一键质量检查"),
-            ToolItem(key="phraseloom", title="PhraseLoom"),
-            ToolItem(key="content_sync", title="内容同步"),
-        ),
-    ),
-    ToolGroup(
-        title="文件与表格",
-        tools=(
-            ToolItem(key="compatibility", title="兼容性重存"),
-            ToolItem(key="column_tools", title="列操作"),
-            ToolItem(key="excel_batcher", title="Batch 拆分"),
-            ToolItem(key="excel_merger", title="合并表格"),
-            ToolItem(key="deep_replace", title="同名文件替换"),
-            ToolItem(key="file_collector", title="文件提取"),
-            ToolItem(key="file_grouping", title="文件分组"),
-        ),
-    ),
-    ToolGroup(
-        title="翻译辅助",
-        tools=(
-            ToolItem(key="french_nbsp", title="法语 NBSP 恢复"),
-            ToolItem(key="untranslated_stats", title="未翻译统计"),
-            ToolItem(key="xbench_report", title="Xbench QA 转换"),
-        ),
-    ),
-)
-SETTINGS_ITEM = ToolItem(key="settings", title="设置")
-
-
 class _PageCache(dict[str, QWidget]):
     """Indexing creates a page once; get/items inspect only existing pages."""
 
@@ -148,19 +103,17 @@ class ToolshubApp(QMainWindow):
         *,
         show_window: bool = True,
         header_alias_store: HeaderAliasStore | None = None,
-        initial_tool: str = "workflow",
+        initial_tool: str | None = None,
+        sidebar_preferences: SidebarPreferences | None = None,
     ) -> None:
         super().__init__()
         self.setWindowTitle("Toolshub")
         self.setMinimumSize(MINIMUM_WINDOW_WIDTH, MINIMUM_WINDOW_HEIGHT)
         self.setAutoFillBackground(True)
         self.header_alias_store = header_alias_store or HeaderAliasStore()
+        self.sidebar_preferences = sidebar_preferences or SidebarPreferences()
         self.tool_groups = TOOL_GROUPS
-        self.tools_by_key = {
-            tool.key: tool
-            for group in self.tool_groups
-            for tool in group.tools
-        }
+        self.tools_by_key = {tool.key: tool for tool in TOOLS}
         self.tools_by_key[SETTINGS_ITEM.key] = SETTINGS_ITEM
         self.tool_frames: dict[str, QWidget] = _PageCache(self._create_page)
         self.nav_buttons: dict[str, QPushButton] = {}
@@ -178,6 +131,10 @@ class ToolshubApp(QMainWindow):
             self.show()
             # Paint confirmation of the click before importing workbook code.
             QApplication.processEvents(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
+        if initial_tool is None:
+            initial_tool = next(
+                (tool.key for tool in TOOLS if tool.key in self.sidebar_preferences.visible), SETTINGS_ITEM.key
+            )
         self.select_tool(initial_tool)
 
     def _build_ui(self) -> None:
@@ -217,16 +174,18 @@ class ToolshubApp(QMainWindow):
 
     def _create_page(self, key: str) -> QWidget:
         factory = PAGE_FACTORIES[key]
-        if key in {"workflow", "french_nbsp", "settings"}:
+        if key == SETTINGS_ITEM.key:
+            page = factory(header_alias_store=self.header_alias_store, sidebar_preferences=self.sidebar_preferences)
+            page.settings_saved.connect(self._refresh_header_detection)
+            page.sidebar_tab.visibility_changed.connect(self._refresh_sidebar)
+            if self._updates is not None:
+                page.add_update_tab(self._updates)
+        elif key in {"workflow", "french_nbsp"}:
             page = factory(header_alias_store=self.header_alias_store)
         else:
             page = factory()
         page.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.page_stack.addWidget(page)
-        if key == "settings":
-            page.settings_saved.connect(self._refresh_header_detection)
-            if self._updates is not None:
-                page.add_update_tab(self._updates)
         return page
 
     def enable_windows_updates(self, updater: WindowsUpdate, *, schedule: bool) -> None:
@@ -269,27 +228,28 @@ class ToolshubApp(QMainWindow):
         nav_layout = QVBoxLayout(navigation)
         nav_layout.setContentsMargins(0, 0, 0, 0)
         nav_layout.setSpacing(2)
-        for group_index, group in enumerate(self.tool_groups):
-            if group_index:
-                nav_layout.addSpacing(10)
-                divider = QFrame()
-                divider.setObjectName("navSectionDivider")
-                divider.setFixedHeight(1)
-                divider_row = QHBoxLayout()
-                divider_row.setContentsMargins(8, 0, 8, 0)
-                divider_row.addWidget(divider)
-                nav_layout.addLayout(divider_row)
-                nav_layout.addSpacing(6)
+        self.nav_headers = []
+        for group in self.tool_groups:
+            separator = QWidget()
+            divider_row = QHBoxLayout(separator)
+            divider_row.setContentsMargins(8, 10, 8, 6)
+            divider = QFrame()
+            divider.setObjectName("navSectionDivider")
+            divider.setFixedHeight(1)
+            divider_row.addWidget(divider)
+            nav_layout.addWidget(separator)
             category = QLabel(group.title)
             category.setProperty("role", "navSection")
             category.setContentsMargins(8, 4, 8, 5)
             nav_layout.addWidget(category)
+            self.nav_headers.append((group, category, separator))
             for tool in group.tools:
                 button = NavigationButton(tool.title)
                 button.clicked.connect(lambda _checked=False, key=tool.key: self.select_tool(key))
                 self.nav_group.addButton(button)
                 self.nav_buttons[tool.key] = button
                 nav_layout.addWidget(button)
+        self._refresh_sidebar()
         nav_layout.addStretch(1)
         self.nav_scroll = QScrollArea()
         self.nav_scroll.setWidgetResizable(True)
@@ -307,6 +267,17 @@ class ToolshubApp(QMainWindow):
         self.nav_buttons[SETTINGS_ITEM.key] = settings_button
         layout.addWidget(settings_button)
         return sidebar
+
+    def _refresh_sidebar(self) -> None:
+        visible = self.sidebar_preferences.visible
+        has_previous_group = False
+        for group, category, separator in self.nav_headers:
+            show_group = any(tool.key in visible for tool in group.tools)
+            category.setVisible(show_group)
+            separator.setVisible(show_group and has_previous_group)
+            for tool in group.tools:
+                self.nav_buttons[tool.key].setVisible(tool.key in visible)
+            has_previous_group |= show_group
 
     def _refresh_header_detection(self) -> None:
         workflow_page = self.tool_frames.get("workflow")
@@ -341,7 +312,7 @@ class ToolshubApp(QMainWindow):
         self.title_label.setAccessibleName(tool.title)
         self.nav_buttons[key].setChecked(True)
         self.page_stack.setCurrentWidget(page)
-        if key != SETTINGS_ITEM.key:
+        if key in self.sidebar_preferences.visible:
             self.nav_scroll.ensureWidgetVisible(self.nav_buttons[key])
 
     def open_qa_workflow_file(self, file_path: str) -> None:
@@ -597,7 +568,7 @@ def main(argv: list[str] | None = None) -> int:
     receiver = WorkflowFileReceiver()
     receiver_started = receiver.start()
 
-    requested_tool = args.tool or "workflow"
+    requested_tool = args.tool
     if initial_request:
         requested_tool = {
             QA_WORKFLOW_ACTION: "workflow", FRENCH_NBSP_RESTORE_ACTION: "french_nbsp",

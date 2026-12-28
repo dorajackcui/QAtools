@@ -10,7 +10,7 @@ qatools / python -m qatools
   → 工具原生 CLI → 业务函数 → Excel / 文件系统
 
 qatools gui / toolshub_gui.py
-  → TOOL_GROUPS（导航名称和顺序）
+  → tools/sidebar.py 的 TOOL_GROUPS（导航名称、顺序及默认可见性）
   → tools/qt_pages.py 的 PAGE_FACTORIES（页面注册、兼容导入）
   → 各工具 qt_page.py（收集参数、显示结果）
   → AsyncPage 后台任务 → 同一业务函数
@@ -25,7 +25,7 @@ qatools gui / toolshub_gui.py
 |---|---|---|
 | CLI 分发、别名、帮助 | [qatools/cli.py](../qatools/cli.py) | `test_qatools_cli.py` |
 | 目录工具 CLI 公共参数、摘要与退出码 | [batch_cli.py](../tools/batch_cli.py)；工具包内 `cli.py` | `test_new_tools_cli.py` |
-| 主窗口、启动反馈、导航、退出保护 | [toolshub_gui.py](../toolshub_gui.py) | `test_toolshub_gui.py`、`test_gui_startup.py` |
+| 主窗口、启动反馈、导航偏好、退出保护 | [toolshub_gui.py](../toolshub_gui.py)、[sidebar.py](../tools/sidebar.py) | `test_toolshub_gui.py`、`test_gui_startup.py` |
 | 应用图标母图与 Windows 图标 | [图标资源与导出](../packaging/ICON.md) | `test_windows_packaging.py`；多尺寸辨识度与 ICO 解码检查 |
 | 页面按需注册与兼容导出 | [tools/qt_pages.py](../tools/qt_pages.py) | 同上 |
 | 已运行实例的页面跳转 | [qt_navigation.py](../tools/qt_navigation.py) | `test_gui_entries.py` |

@@ -28,6 +28,8 @@
 
 ## 开始使用
 
+在左下角打开[设置 → 导航栏](docs/qa-workflow-guide/index.html#sidebar-settings)，勾选希望常驻的工具。PhraseLoom、Xbench QA 转换和法语 NBSP 恢复默认隐藏。
+
 - **Windows**：运行安装包，从开始菜单打开 QAtools。也可通过资源管理器右键菜单带入文件或目录。见 [Windows 安装说明](packaging/README-Windows.txt)。
 - **macOS**：打开与芯片架构匹配的 DMG，将 QAtools 拖到「应用程序」。见 [macOS 安装说明与功能限制](packaging/README-macOS.txt)。
 

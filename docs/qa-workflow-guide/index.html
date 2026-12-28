@@ -14,7 +14,7 @@
     <div class="layout">
       <aside class="sidebar" aria-label="工具导航">
         <a class="brand" href="#main-content">QAtools<span class="brand-dot" aria-hidden="true">.</span><small>图形界面使用指南</small></a>
-        <nav id="tool-navigation" aria-label="与软件一致的工具导航">
+        <nav id="tool-navigation" aria-label="全部工具与设置">
           <div class="nav-section">
             <div class="nav-group">常用流程</div>
             <a data-tool="workflow" href="#workflow">一键质量检查</a>
@@ -46,7 +46,7 @@
           <h1 lang="en"><span class="cover-name">QAtools<span class="brand-dot" aria-hidden="true">.</span></span> <span class="cover-handbook">handbook</span></h1>
           <p class="cover-description">本地化质量检查与表格处理。</p>
           <div class="cover-footer">
-            <div class="hero-links"><a class="primary-link" href="#workflow">开始阅读 →</a><a href="#operation-logs">日志与输出</a><a href="#troubleshooting">常见问题</a></div>
+            <div class="hero-links"><a class="primary-link" href="#workflow">开始阅读 →</a><a href="#sidebar-settings">自定义导航栏</a><a href="#operation-logs">日志与输出</a><a href="#troubleshooting">常见问题</a></div>
             <p class="updated">2026.09.15</p>
           </div>
         </header>
@@ -387,6 +387,7 @@
             <h2 id="phraseloom-title">PhraseLoom<span class="brand-dot" aria-hidden="true">.</span></h2>
             <p class="tool-intro">导出待翻译清单，完成翻译后回填原工作簿。</p>
           </header>
+          <p>首次使用时，在<a href="#sidebar-settings">设置 → 导航栏</a>中勾选【PhraseLoom】。</p>
           <h3>操作步骤</h3>
           <ol class="steps">
             <li><strong>选择原始 Excel</strong><span>默认读取第一个工作表。填写 Source、Target 表头名称；默认为 source、target。Context 可留空，也可指定实际表头。列字段也支持从 1 开始的列序号。</span></li>
@@ -736,6 +737,7 @@
             <h2 id="french-nbsp-title">法语 NBSP 恢复<span class="brand-dot" aria-hidden="true">.</span></h2>
             <p class="tool-intro">修复法语标点周围的不换行空格。</p>
           </header>
+          <p>可在<a href="#sidebar-settings">设置 → 导航栏</a>中勾选【法语 NBSP 恢复】。隐藏入口后仍可使用文件右键菜单。</p>
           <h3>操作步骤</h3>
           <ol class="steps">
             <li><strong>选择文件与范围</strong><span>选择【输入 Excel】和【处理工作表】。确认自动识别的 Target 列；识别不到时手动填写列字母。开始行默认 2。</span></li>
@@ -786,6 +788,7 @@
             <h2 id="xbench-report-title">Xbench QA 转换<span class="brand-dot" aria-hidden="true">.</span></h2>
             <p class="tool-intro">将 Xbench QA 报告整理为便于筛选和修订的表格。</p>
           </header>
+          <p>首次使用时，在<a href="#sidebar-settings">设置 → 导航栏</a>中勾选【Xbench QA 转换】。</p>
           <h3>操作步骤</h3>
           <ol class="steps">
             <li><strong>选择 Xbench 报告</strong><span>在【Xbench QA Report】选择 Excel 格式报告，等待工作表列表载入。</span></li>
@@ -807,9 +810,20 @@
           <header class="tool-heading">
 
             <h2 id="settings-title">设置<span class="brand-dot" aria-hidden="true">.</span></h2>
-            <p class="tool-intro">保存常用表头别名，减少手动选择 Source / Target 列。</p>
+            <p class="tool-intro">选择左侧显示的工具，管理 Source / Target 表头别名。</p>
           </header>
-          <h3>操作步骤</h3>
+          <h3 id="sidebar-settings">自定义左侧导航栏</h3>
+          <p>点击左下角【设置】，打开【导航栏】。勾选要显示的工具，取消勾选即可隐藏。每次修改立即生效，重启后保留。</p>
+          <p>【全部显示】可展开全部 13 项工具。【恢复默认】会隐藏 PhraseLoom、法语 NBSP 恢复和 Xbench QA 转换，显示其余 10 项。指南中的工具截图采用全部显示。</p>
+          <p>【设置】始终保留。普通启动时会打开第一项可见工具，若全部隐藏，则直接打开【导航栏】设置。</p>
+          <details class="screenshot-detail">
+            <summary>查看导航栏设置</summary>
+            <figure class="shot">
+              <img src="assets/sidebar.png" alt="导航栏设置按三个分组列出 13 项工具，默认勾选 10 项。" loading="lazy" width="1260" height="820">
+              <figcaption>左侧同步显示已勾选的工具。</figcaption>
+            </figure>
+          </details>
+          <h3>设置表头别名</h3>
           <ol class="steps">
             <li><strong>填写表头别名</strong><span>在 Source、Target 两个文本框中分别输入表头，每行一个。例如 Source 中填“原文”“English”，Target 中填“译文”“French”。</span></li>
             <li><strong>保存设置</strong><span>点击【保存设置】。已加载的一键质量检查与法语 NBSP 工作簿会重新识别；核对识别后的列。</span></li>
